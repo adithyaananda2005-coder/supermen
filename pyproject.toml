@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "supermen"
+version = "0.1.0"
+description = "Prototype akademik orkestrasi risiko gagal jantung"
+requires-python = ">=3.12"
+dynamic = ["dependencies"]
+
+[tool.setuptools.dynamic]
+dependencies = {file = ["requirements.txt"]}
+
+[tool.setuptools]
+py-modules = ["state", "schema", "graph", "demo", "main"]
+
+[tool.setuptools.packages.find]
+include = ["nodes*"]
