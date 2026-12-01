@@ -1,0 +1,16 @@
+{
+  "patient_id": "SIM-003",
+  "raw_input": {
+    "age": 65,
+    "anaemia": 1,
+    "creatinine_phosphokinase": 300,
+    "diabetes": 1,
+    "ejection_fraction": 35,
+    "high_blood_pressure": 1,
+    "platelets": null,
+    "serum_creatinine": 1.5,
+    "serum_sodium": null,
+    "sex": 0,
+    "smoking": 0
+  }
+}
