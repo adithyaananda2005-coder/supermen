@@ -1,244 +1,160 @@
-# Panduan bagian Adithya minggu ini
+# Panduan bagian Adithya
 
-## Hasil dan batas pekerjaan
-
-Bagian Adithya menyediakan State, graph enam node, aturan triage, runner,
-konfigurasi graph untuk Studio, serta pengujian. Node Niken dan Devina belum
-dikerjakan di branch ini. Demo menggunakan stub yang sengaja diberi label jelas.
-Ini bukti orkestrasi berjalan, belum bukti kualitas prediksi pasien.
-
-Fondasi di main boleh langsung di-clone Niken dan Devina. Branch
-feat/adithya-orchestration berisi pekerjaan Adithya. Jangan meminta anggota lain
-menyalin kode stub sebagai implementasi model mereka.
+Bagian Adithya: aturan triage, graph enam node, runner, konfigurasi Studio,
+STUB pengujian, dan tes. Jawaban revisi 3 ada di
+[REVISI_3_INTEGRASI.md](REVISI_3_INTEGRASI.md).
 
 ## Langkah menjalankan
 
-Di laptop anggota, dari folder repository:
-
 ```powershell
 git switch feat/adithya-orchestration
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -v
 .\.venv\Scripts\python.exe main.py --demo --diagram docs/alur_prototype.mmd
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Pada laptop Adithya saat pengerjaan ini, environment berada satu tingkat di atas
-repo. Perintah yang telah diuji dari C:/Ai/supermen adalah:
-
-```powershell
-..\.venv\Scripts\python.exe main.py --demo
-..\.venv\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Tidak perlu mengedit Activate.ps1, activate.bat, atau deactivate.bat.
-File tersebut dibuat otomatis oleh Python. Memanggil interpreter secara langsung
-menghindari kebutuhan mengubah execution policy PowerShell.
+Di laptop Adithya, environment berada satu tingkat di atas repo, jadi pakai
+`..\.venv\Scripts\python.exe`.
 
 ## 1 State sebagai catatan bersama
 
-Baca [state.py](../state.py).
+[state.py](../state.py) adalah satu dictionary yang dibawa dari node ke node.
+Setiap node membaca field yang ia butuhkan, lalu mengembalikan hanya field yang
+ia ubah. LangGraph menggabungkannya ke State. Contoh: classification
+mengembalikan `{"probability_rf": 0.82}`, lalu triage membaca angka itu dan
+mengembalikan `{"risk_category": "HIGH"}`. Node tidak saling memanggil langsung.
 
-- TypedDict mendeskripsikan bentuk dictionary untuk pembaca kode dan pemeriksa tipe.
-  Ia bukan pemeriksa nilai klinis otomatis.
-- Literal membatasi penulisan kategori menjadi LOW, HIGH, UNCERTAIN, REVIEW.
-- total=False mengizinkan input awal hanya memiliki patient_id dan raw_input.
-  Hasil seperti probability_rf baru ada setelah node prediksi.
-- raw_input menyimpan data sebelum dibersihkan; cleaned_input menyimpan hasil
-  preprocessing. Keduanya dipisah agar perubahan dapat ditelusuri.
-- probability_rf menggunakan float atau None. None berarti belum dihitung.
-  Jangan memakai nol untuk menggantikan tidak adanya prediksi.
-- validation_notes dan imputed_fields membuat masalah input tetap terlihat.
-- report menjadi keluaran teks akhir.
+`total=False` artinya input awal cukup berisi patient_id dan raw_input.
+`probability_rf = None` artinya belum dihitung; nol tidak dipakai sebagai pengganti.
 
-Contoh perpindahan informasi: classification mengembalikan
-{"probability_rf": 0.8}; LangGraph memperbarui State; triage membaca nilai tersebut
-dan mengembalikan {"risk_category": "HIGH"}. Node tidak perlu menerima seluruh
-hasil sebelumnya sebagai argumen terpisah.
+## 2 nodes/triage.py: probabilitas menjadi kategori
 
-Baca juga [schema.py](../schema.py). FEATURES adalah urutan kolom bersama,
-BINARY_FEATURES mencatat lima fitur 0/1, dan NUMERIC_FEATURES mengambil sisanya.
-MAX_MISSING=2 adalah batas rancangan yang harus dipakai intake. Memusatkan nama
-fitur mengurangi kesalahan ejaan dan urutan ketika tiga orang mengerjakan kode.
+1. Jika risk_category sudah REVIEW (ditetapkan intake), triage mengembalikan
+   `{}`, yaitu tidak mengubah apa pun.
+2. Probabilitas harus angka sungguhan. None, teks, dan bool ditolak. Bool ikut
+   ditolak karena di Python `True` dihitung sebagai angka 1.
+3. NaN, infinity, dan angka di luar 0..1 ditolak dengan ValueError.
+4. Aturan: p < 0.30 LOW; p > 0.60 HIGH; sisanya UNCERTAIN, termasuk tepat 0.30
+   dan tepat 0.60.
 
-## 2 Triage mengubah probabilitas menjadi kategori
+Ambang ditulis sebagai konstanta `LOW_BELOW` dan `HIGH_ABOVE` agar mudah dilihat.
+Ambang ini untuk demonstrasi, bukan pedoman klinis.
 
-Baca [nodes/triage.py](../nodes/triage.py).
+## 3 graph.py: menyambung enam node
 
-Import isfinite dipakai untuk menolak NaN dan infinity. Nilai ini tidak layak
-dibandingkan sebagai probabilitas. state.get mengambil probabilitas; field yang
-belum ada menghasilkan None sehingga kesalahan dijelaskan secara eksplisit.
+Urutan kerja `build_graph`:
 
-Pemeriksaan bool diperlukan karena Python menganggap True/False sebagai turunan
-int. Probabilitas harus angka sungguhan, bukan flag validasi. Pemeriksaan rentang
-menolak nilai di bawah 0 atau di atas 1.
+1. **Pilih fungsi node.** Parameter `nodes` boleh berisi pengganti (misalnya
+   STUB untuk tes). Node yang tidak diberikan diambil dari `nodes/<nama>.py`
+   dengan nama fungsi `<nama>_node`, sesuai kontrak integrasi.
+2. **`StateGraph(PatientState)`** membuat kerangka graph yang memakai State bersama.
+3. **`add_node(nama, fungsi)`** mendaftarkan keenam node.
+4. **`add_edge(START, "intake")`** menetapkan intake sebagai node pertama.
+5. **`add_conditional_edges("intake", route_after_intake, {...})`**: lihat bagian 4.
+6. **`add_edge`** untuk jalur tetap: cleaning → classification → triage →
+   recommendation → report → END.
+7. **`compile()`** mengubah rancangan menjadi graph yang bisa dijalankan
+   dengan `invoke` atau `stream`.
 
-Urutan if/elif/else:
-- kurang dari 0.30 menjadi LOW;
-- lebih dari 0.60 menjadi HIGH;
-- sisanya menjadi UNCERTAIN, termasuk tepat 0.30 dan 0.60.
+Variabel `graph` di akhir file adalah objek yang dibaca LangSmith Studio.
+Membuat graph tidak sama dengan menjalankan pasien. Pasien baru diproses ketika
+`invoke` atau `stream` dipanggil.
 
-Return hanya risk_category. Nilai probabilitas yang sudah ada tetap di State.
-Ambang adalah pilihan simulasi yang perlu dievaluasi, bukan pedoman medis.
+Ada dua mode pemuatan node:
+- `build_graph()` (dipakai main.py) bersifat **ketat**. Kalau ada file node yang
+  belum ada, langsung muncul RuntimeError yang jelas.
+- `build_graph(allow_missing=True)` (dipakai untuk `graph` Studio) tetap bisa
+  menggambar diagram sebelum PR masuk. Node yang hilang diganti penanda yang
+  **gagal keras** saat dijalankan. Tidak ada probabilitas palsu.
 
-REVIEW tidak dibuat oleh triage. Intake memberi REVIEW untuk data tidak valid,
-lalu graph melewati triage dan model. Ini membedakan kualitas data dengan risiko.
+Kalau file node ada tetapi isinya rusak (misalnya joblib belum terpasang), error
+aslinya diteruskan supaya penyebabnya tidak tersembunyi.
 
-## 3 Graph menghubungkan tugas
+## 4 add_conditional_edges dengan bahasa sederhana
 
-Baca [graph.py](../graph.py).
+`add_edge` adalah jalan satu arah: setelah A pasti ke B.
+`add_conditional_edges` adalah **persimpangan**: setelah A, sebuah fungsi
+memeriksa State dan memilih jalan.
 
-Node adalah alias tipe fungsi: menerima PatientState dan mengembalikan pembaruan
-PatientState. TEAM_NODES menyebut lima node milik anggota lain. Node triage
-diimpor langsung dari pekerjaan Adithya.
-
-route_after_intake memeriksa is_valid dengan is True dan is False. String "false"
-tidak boleh dianggap benar hanya karena string tidak kosong. Jika output intake
-bukan bool, fungsi menolak kontrak yang salah.
-
-build_graph menerima mapping nama node ke fungsi. Pola ini membuat graph dapat
-diuji dengan stub tanpa mengubah edge yang akan dipakai node asli. Pemeriksaan
-missing memastikan semua fungsi yang diperlukan tersedia.
-
-StateGraph(PatientState) menentukan bentuk State.
-add_node mendaftarkan fungsi; nama node muncul pada diagram.
-add_edge(START, "intake") menentukan titik masuk.
-add_conditional_edges memakai hasil route_after_intake untuk memilih cleaning
-atau recommendation. Mapping eksplisit membantu diagram menampilkan tujuan
-percabangan yang sebenarnya.
-
-Edge berikutnya bersifat tetap: cleaning ke classification, classification ke
-triage, lalu recommendation, report, END. compile mengubah rancangan menjadi
-graph yang bisa invoke atau stream. START/END adalah penanda, bukan agen.
-
-build_live_graph mengimpor modul nodes.intake, nodes.cleaning, dan seterusnya.
-Fungsi dicari dengan nama sesuai kontrak, misalnya intake_node. Import dilakukan
-ketika mode asli dipilih agar pekerjaan Adithya tetap dapat diuji mandiri.
-Jika modul belum ada, RuntimeError memberi petunjuk integrasi. Jika modul ada
-tetapi dependensi internalnya rusak, error aslinya diteruskan agar penyebab
-sebenarnya tidak tersembunyi. Tidak ada fallback otomatis ke demo.
-
-## 4 Demo untuk menguji alur secara mandiri
-
-Baca [demo.py](../demo.py).
-
-DEMO_CASES berisi empat skenario yang sudah ditentukan:
-stub_low=0.20, stub_high=0.80, stub_uncertain=0.45, dan stub_review tanpa prediksi.
-Angka ini bukan keluaran Random Forest. Kegunaannya memastikan semua jalur dapat
-dicapai bahkan sebelum model tersedia.
-
-build_demo_graph membuat lima fungsi sementara:
-- intake_stub memilih validitas berdasarkan ID skenario, bukan nilai klinis.
-- cleaning_stub mengembalikan dictionary kosong, tidak mengimputasi.
-- classification_stub mengambil angka dari DEMO_CASES.
-- recommendation_stub hanya menyebut kategori tujuan.
-- report_stub memberi teks bertanda STUB, tidak menggantikan laporan LangChain.
-
-Kelima fungsi diteruskan ke build_graph yang sama dengan graph asli.
-demo_graph adalah objek yang diimpor Studio. Membuat objek graph tidak sama
-dengan menjalankan pasien; eksekusi baru terjadi ketika invoke/stream dipanggil.
-
-## 5 Runner dan jejak eksekusi
-
-Baca [main.py](../main.py).
-
-argparse membaca opsi terminal. Kelompok mutually exclusive mengharuskan pengguna
-memilih --demo atau --input, sehingga mode simulasi tidak aktif tanpa sengaja.
---diagram bersifat opsional untuk menyimpan representasi Mermaid.
-
-run_case menerima graph dan State awal. Ia membuat salinan hasil, lalu memanggil
-graph.stream dengan stream_mode="updates". Setiap hasil berisi nama node dan
-dictionary pembaruannya. Nama dicatat pada visited dan perubahan digabungkan ke
-final. Return berupa State akhir serta urutan node.
-
-Mode demo membuat State baru untuk setiap ID skenario. Mode input membaca JSON
-dengan UTF-8 dan memastikan patient_id berupa string serta raw_input berupa
-object. Hanya dua field tersebut disalin; pengguna tidak dapat menyisipkan
-risk_category atau probability_rf palsu melalui input awal.
-
-Path digunakan agar path bekerja di Windows maupun sistem lain.
-draw_mermaid menghasilkan diagram dari graph aktual, bukan gambar yang
-digambar terpisah. parent.mkdir membuat folder tujuan jika diperlukan.
-
-Kode menangkap error input, file, dan implementasi belum tersedia lalu memberi
-exit code 1. Hasil normal memberi exit code 0. Pemeriksaan __name__ menjaga
-main tidak dijalankan ketika modul hanya diimpor oleh test.
-
-## 6 Konfigurasi Studio dan paket
-
-[langgraph.json](../langgraph.json) mendaftarkan supermen_demo_stub ke
-./demo.py:demo_graph. Bagian sebelum titik dua adalah file, sesudahnya objek.
-dependencies ["."] menyatakan proyek lokal harus tersedia di lingkungan server.
-
-[pyproject.toml](../pyproject.toml) memberi metadata paket, daftar modul, folder
-nodes, dan dependensi yang dibaca dari requirements.txt. Ini mendukung pemasangan
-proyek oleh CLI. requirements-studio.txt menambahkan CLI secara terpisah agar
-anggota yang hanya melatih model tidak harus memasang server Studio.
-
-Menjalankan Studio adalah langkah tambahan:
-
-```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-studio.txt
-.\.venv\Scripts\langgraph.exe dev
+```python
+builder.add_conditional_edges(
+    "intake",                 # persimpangan berada setelah node intake
+    route_after_intake,       # fungsi yang memilih jalan
+    {"cleaning": "cleaning", "recommendation": "recommendation"},
+)
 ```
 
-Ikuti URL Studio yang dicetak server. Jika layanan meminta API key, gunakan akun
-sendiri dan simpan rahasianya lokal, jangan commit. Graph yang ditampilkan masih
-bernama supermen_demo_stub. Input Studio:
-{"patient_id":"stub_high","raw_input":{}}.
+`route_after_intake` membaca `is_valid`:
+- `True` → mengembalikan "cleaning": data lanjut ke cleaning, model, dan triage.
+- `False` → mengembalikan "recommendation": data tidak valid **melompati**
+  cleaning, classification, dan triage. Kategorinya sudah REVIEW dari intake.
+- Selain bool (None, "false", 0) → ValueError, karena kontrak intake dilanggar.
 
-Pada pemeriksaan awal, entry point konfigurasi sudah diimpor dan dijalankan
-langsung; server/browser Studio belum diuji. Diagram Markdown tersedia sebagai
-visualisasi lokal/GitHub tanpa menunggu layanan Studio.
+Dictionary ketiga memetakan nilai kembalian ke nama node tujuan. Dengan peta
+itu, diagram Studio bisa menggambar kedua cabang sebagai garis putus-putus.
+Pengecekan memakai `is True`/`is False` agar string "false" tidak dianggap benar.
 
-## 7 Pengujian dan alasan setiap kasus
+## 5 main.py: menjalankan pasien
 
-Baca [tests/test_routing.py](../tests/test_routing.py).
+- Tanpa argumen: P001 dan P002-INVALID (3 atribut kosong) memakai node asli.
+- `--input file.json`: satu pasien dari file. Hanya patient_id dan raw_input
+  yang diambil, jadi kategori atau probabilitas tidak bisa disisipkan dari JSON.
+- `--demo`: memakai STUB dari tests/stubs.py, ditandai "MODE STUB".
+- `--diagram file.mmd`: menyimpan diagram Mermaid dari graph yang dijalankan.
+- `--save file.txt`: menyimpan keluaran terminal (UTF-8) sebagai bukti responsi.
 
-unittest menyediakan runner bawaan Python. subTest memeriksa beberapa nilai
-dalam satu jenis pengujian dan menunjukkan nilai mana yang gagal.
-Mock menandai fungsi yang tidak boleh dipanggil; patch mengganti import hanya
-selama pengujian agar kasus modul belum tersedia tetap bisa diuji setelah merge.
+`run_case` memakai `graph.stream(..., stream_mode="updates")` sehingga setiap
+langkah menghasilkan nama node beserta perubahannya. Dari situ urutan jalur
+(`intake -> cleaning -> ...`) bisa dicetak. Setiap pasien mulai dengan State
+baru, jadi hasil pasien sebelumnya tidak terbawa.
 
-Sembilan test mencakup:
-1. Nilai batas 0, 0.30, 0.60, 1 dan nilai di sekitarnya.
-2. Probabilitas kosong, string, bool, NaN, infinity dan di luar rentang.
-3. is_valid harus bool, bukan angka atau string.
-4. Tiga jalur data valid melewati urutan enam node yang benar.
-5. REVIEW tidak memanggil cleaning atau model; diverifikasi Mock.
-6. Pasien REVIEW setelah HIGH tidak mewarisi probabilitas pasien sebelumnya.
-7. Mapping node yang tidak lengkap ditolak.
-8. Mode asli tidak diam-diam berubah menjadi stub ketika modul hilang.
-9. Diagram dapat dibangun dan memuat nama node.
+## 6 langgraph.json
 
-Ini pengujian orkestrasi. Pengujian akurasi, recall, dan ROC-AUC adalah pekerjaan
-Niken; pengujian validasi klinis dan template laporan adalah pekerjaan Devina.
+```json
+{"dependencies": ["."], "graphs": {"supermen": "./graph.py:graph"}}
+```
 
-## 8 Menyambungkan pekerjaan teman
+Bagian sebelum titik dua adalah nama file, sesudahnya nama variabel. Studio
+dijalankan dengan `langgraph dev` (lihat REVISI_3_INTEGRASI.md).
 
-1. Gabungkan PR node Niken dan Devina setelah kontrak cocok.
-2. Pasang dependensi yang sama dan jalankan train_model.py milik Niken.
-3. Jalankan main.py --input examples/patient_valid.json.
-4. Jalankan ulang tests setelah integrasi.
-5. Tambahkan contoh valid/invalid Devina dan catat hasil nyata.
-6. Tambahkan entry graph asli untuk Studio setelah modul lengkap.
-7. Baru sebut sistem sebagai prototype prediksi end-to-end.
+## 7 tests/stubs.py dan tes
 
-Jangan mengubah stub menjadi model asli dengan hanya menghapus labelnya.
-Untuk rencana delapan node, second_opinion dan explainer ditambahkan setelah
-prototype awal berhasil. UNCERTAIN sementara menuju permintaan peninjauan.
+STUB adalah pengganti sementara untuk node Niken dan Devina. Probabilitasnya
+ditentukan manual (0.20, 0.45, 0.80) dan **bukan** model AI. STUB disimpan di
+folder tests agar tidak tertukar dengan node asli.
+
+[test_triage.py](../tests/test_triage.py):
+- batas 0.2999, 0.30, 0.3001, 0.5999, 0.60, 0.6001, 0, dan 1;
+- None, NaN, ±infinity, -0.01, 1.01, teks, dan bool ditolak;
+- REVIEW tidak diubah; triage hanya mengembalikan risk_category.
+
+[test_routing.py](../tests/test_routing.py):
+- router setelah intake, termasuk penolakan is_valid yang bukan bool;
+- data tidak valid **tidak** memanggil cleaning maupun classification
+  (dibuktikan dengan Mock yang langsung gagal bila dipanggil);
+- alur valid LOW, UNCERTAIN, dan HIGH melewati keenam node sampai report;
+- State tidak bocor antar pasien;
+- node asli yang hilang ditolak (mode ketat) atau gagal keras (mode Studio);
+- langgraph.json menunjuk ke graph.py:graph; main.py --demo berjalan.
+
+## 8 Setelah PR Niken dan Devina masuk
+
+1. `git switch main` lalu `git pull --ff-only origin main`.
+2. `python train_model.py` untuk membuat models/rf_bundle.joblib.
+3. `python -m pytest`. Semua tes tim harus lulus.
+4. `python main.py --save docs/hasil_main.txt` untuk bukti P001 dan REVIEW.
+5. `langgraph dev`, jalankan P001 di Studio, lalu ambil tangkapan layar.
+
+Tidak perlu mengubah graph.py: node asli otomatis dipakai begitu file-nya ada.
+Simulasi langkah ini sudah dicoba di salinan lokal; hasilnya ada di
+[VERIFIKASI_ADITHYA.md](VERIFIKASI_ADITHYA.md).
 
 ## Bahan penjelasan saat responsi
 
-"Saya mengerjakan komunikasi melalui State, alur LangGraph, routing input,
-aturan kategori, dan runner. Pengujian routing memakai nilai terkontrol agar
-setiap cabang dapat diuji. Model Random Forest dan laporan akhir diintegrasikan
-dari pekerjaan anggota lain."
+"Setiap node hanya membaca dan menulis State bersama. Graph menentukan urutan.
+Setelah intake ada conditional edge: data valid lanjut ke model, data tidak
+valid langsung ke rekomendasi dan laporan dengan kategori REVIEW. Triage
+mengubah probabilitas Random Forest menjadi LOW, UNCERTAIN, atau HIGH dengan
+ambang demonstrasi 0.30 dan 0.60."
 
-Jelaskan bahwa empat peran fungsional pada PRD tidak sama dengan jumlah orang.
-Di prototype awal, beberapa node masih stub sehingga jangan mengklaim model
-sudah dilatih atau LangChain report sudah selesai.
-
-Referensi teknis:
-- [Graph API LangGraph](https://docs.langchain.com/oss/python/langgraph/graph-api)
-- [Server lokal](https://docs.langchain.com/langsmith/local-dev-testing)
+Referensi: [Graph API LangGraph](https://docs.langchain.com/oss/python/langgraph/graph-api)

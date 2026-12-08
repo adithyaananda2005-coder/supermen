@@ -13,7 +13,10 @@ dynamic = ["dependencies"]
 dependencies = {file = ["requirements.txt"]}
 
 [tool.setuptools]
-py-modules = ["state", "schema", "graph", "demo", "main"]
+py-modules = ["state", "schema", "graph", "main"]
 
 [tool.setuptools.packages.find]
 include = ["nodes*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

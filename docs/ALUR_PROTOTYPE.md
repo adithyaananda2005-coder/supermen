@@ -1,6 +1,9 @@
-# Alur prototype Adithya
+# Alur graph Supermen
 
-Diagram berasal dari graph yang dijalankan. Demo masih menggunakan STUB; model Niken dan laporan Devina belum terintegrasi. START dan END bukan agen.
+Diagram ini dihasilkan langsung dari graph yang dijalankan
+(`main.py --diagram docs/alur_prototype.mmd`), bukan digambar terpisah.
+Strukturnya sama untuk mode STUB maupun node asli. START dan END bukan agen.
+Garis putus-putus adalah conditional edge setelah intake.
 
 ```mermaid
 ---
@@ -13,9 +16,9 @@ graph TD;
 	intake(intake)
 	cleaning(cleaning)
 	classification(classification)
+	triage(triage)
 	recommendation(recommendation)
 	report(report)
-	triage(triage)
 	__end__([<p>__end__</p>]):::last
 	__start__ --> intake;
 	classification --> triage;
@@ -30,3 +33,5 @@ graph TD;
 	classDef last fill:#bfb6fc
 
 ```
+
+Penjelasan dan tabel State: [REVISI_3_INTEGRASI.md](REVISI_3_INTEGRASI.md).

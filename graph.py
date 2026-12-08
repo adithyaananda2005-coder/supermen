@@ -1,19 +1,21 @@
-"""Orkestrasi Adithya; implementasi node lain disuntikkan saat graph dibuat."""
+"""Orkestrasi Supermen: enam node LangGraph berbagi satu PatientState."""
+import logging
 from collections.abc import Callable, Mapping
 from importlib import import_module
 from typing import Literal
 
 from langgraph.graph import END, START, StateGraph
 
-from nodes.triage import triage_node
 from state import PatientState
 
 Node = Callable[[PatientState], PatientState]
-TEAM_NODES = ("intake", "cleaning", "classification", "recommendation", "report")
+NODE_NAMES = ("intake", "cleaning", "classification", "triage", "recommendation", "report")
+
+logger = logging.getLogger(__name__)
 
 
 def route_after_intake(state: PatientState) -> Literal["cleaning", "recommendation"]:
-    """Data invalid tidak boleh melewati preprocessing dan model."""
+    """Data valid lanjut ke cleaning; data tidak valid langsung ke recommendation."""
     valid = state.get("is_valid")
     if valid is True:
         return "cleaning"
@@ -22,20 +24,68 @@ def route_after_intake(state: PatientState) -> Literal["cleaning", "recommendati
     raise ValueError("intake harus menghasilkan is_valid berupa bool.")
 
 
-def build_graph(team_nodes: Mapping[str, Node]):
-    """Bangun graph yang sama untuk node asli maupun stub pengujian."""
-    missing = set(TEAM_NODES) - team_nodes.keys()
-    if missing:
-        raise ValueError("Node belum tersedia: " + ", ".join(sorted(missing)))
+def load_node(name: str) -> Node:
+    """Ambil fungsi <name>_node dari nodes/<name>.py sesuai kontrak integrasi."""
+    module_name = f"nodes.{name}"
+    try:
+        module = import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            raise RuntimeError(
+                f"{module_name} belum tersedia. Merge PR anggota yang memilikinya "
+                "atau berikan node pengganti lewat build_graph(nodes=...)."
+            ) from exc
+        raise  # Dependensi di dalam modul rusak: tampilkan penyebab aslinya.
+    node = getattr(module, f"{name}_node", None)
+    if not callable(node):
+        raise RuntimeError(f"{module_name} harus menyediakan fungsi {name}_node(state).")
+    return node
+
+
+def _unavailable_node(name: str, reason: str) -> Node:
+    """Penanda node yang belum di-merge. Gagal keras, tidak memalsukan hasil."""
+    def node(state: PatientState) -> PatientState:
+        raise RuntimeError(f"Node '{name}' belum terintegrasi: {reason}")
+
+    node.__name__ = f"{name}_belum_tersedia"
+    return node
+
+
+def build_graph(nodes: Mapping[str, Node] | None = None, *, allow_missing: bool = False):
+    """Rakit dan compile graph.
+
+    nodes: node pengganti per nama (misalnya stub untuk pengujian). Node yang
+    tidak diberikan diambil dari folder nodes/. allow_missing=True hanya untuk
+    menggambar diagram sebelum semua PR masuk: node yang hilang diganti penanda
+    yang menimbulkan error saat dijalankan.
+    """
+    chosen = dict(nodes or {})
+    unknown = set(chosen) - set(NODE_NAMES)
+    if unknown:
+        raise ValueError("Nama node tidak dikenal: " + ", ".join(sorted(unknown)))
+
+    placeholders = []
+    for name in NODE_NAMES:
+        if name in chosen:
+            continue
+        try:
+            chosen[name] = load_node(name)
+        except RuntimeError as exc:
+            if not allow_missing:
+                raise
+            placeholders.append(name)
+            chosen[name] = _unavailable_node(name, str(exc))
+    if placeholders:
+        logger.info("Node belum terintegrasi (penanda): %s", ", ".join(placeholders))
 
     builder = StateGraph(PatientState)
-    for name in TEAM_NODES:
-        builder.add_node(name, team_nodes[name])
-    builder.add_node("triage", triage_node)
+    for name in NODE_NAMES:
+        builder.add_node(name, chosen[name])
 
     builder.add_edge(START, "intake")
     builder.add_conditional_edges(
-        "intake", route_after_intake,
+        "intake",
+        route_after_intake,
         {"cleaning": "cleaning", "recommendation": "recommendation"},
     )
     builder.add_edge("cleaning", "classification")
@@ -46,22 +96,6 @@ def build_graph(team_nodes: Mapping[str, Node]):
     return builder.compile()
 
 
-def build_live_graph():
-    """Muat node anggota. Jangan mengganti node yang belum ada dengan stub."""
-    implementations: dict[str, Node] = {}
-    for name in TEAM_NODES:
-        module_name = f"nodes.{name}"
-        try:
-            module = import_module(module_name)
-        except ModuleNotFoundError as exc:
-            if exc.name == module_name:
-                raise RuntimeError(
-                    f"{module_name} belum tersedia. Integrasikan pekerjaan Niken/Devina; "
-                    "gunakan --demo hanya untuk uji routing."
-                ) from exc
-            raise
-        node = getattr(module, f"{name}_node", None)
-        if not callable(node):
-            raise RuntimeError(f"{module_name} harus menyediakan {name}_node(state).")
-        implementations[name] = node
-    return build_graph(implementations)
+# Objek yang dibaca LangSmith Studio (langgraph.json -> ./graph.py:graph).
+# Membuat graph tidak menjalankan pasien dan tidak memuat model.
+graph = build_graph(allow_missing=True)

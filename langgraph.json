@@ -3,6 +3,6 @@
     "."
   ],
   "graphs": {
-    "supermen_demo_stub": "./demo.py:demo_graph"
+    "supermen": "./graph.py:graph"
   }
 }
