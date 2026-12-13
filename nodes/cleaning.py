@@ -1,6 +1,8 @@
+
 """Cleaning node untuk preprocessing input pasien."""
 
 from pathlib import Path
+from functools import lru_cache
 
 import joblib
 import numpy as np
@@ -20,9 +22,10 @@ MODEL_PATH = BASE_DIR / "models" / "rf_bundle.joblib"
 
 
 # ==================================================
-# 2. MEMUAT MODEL BUNDLE
+# 2. MEMUAT MODEL BUNDLE DENGAN CACHE
 # ==================================================
 
+@lru_cache(maxsize=1)
 def load_bundle():
 
     if not MODEL_PATH.exists():
