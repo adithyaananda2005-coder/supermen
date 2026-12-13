@@ -53,4 +53,3 @@ bukan beralih diam-diam ke probabilitas buatan.
 Data invalid tidak memanggil cleaning maupun model. Report tetap dihasilkan.
 Uji batas 0.30 dan 0.60. Tolak probabilitas non-finite atau di luar 0..1.
 Pisahkan data stub pengujian dari hasil Random Forest asli.
-
