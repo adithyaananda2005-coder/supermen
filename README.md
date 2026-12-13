@@ -6,9 +6,37 @@ Sistem ini bukan alat diagnosis atau keputusan klinis.
 
 ## Status awal
 
-Fondasi bersama tersedia: kontrak State, urutan fitur, dataset, contoh input,
-dependensi, dan pembagian tugas. Model dan laporan asli belum diimplementasikan.
-Target minggu ini adalah integrasi prototype, bukan menyelesaikan seluruh PRD.
+Fondasi bersama ada di main. Branch feat/adithya-orchestration menambahkan
+graph, triage, runner, STUB pengujian (tests/stubs.py), tes pytest, dan
+konfigurasi Studio. Node Niken dan Devina ada di branch masing-masing dan
+dipasang otomatis oleh graph.py setelah PR mereka di-merge.
+
+## Menjalankan bagian Adithya
+
+Setelah setup environment, jalankan dari branch ini:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe main.py --demo --diagram docs/alur_prototype.mmd
+```
+
+Setelah semua PR masuk dan model dilatih (`python train_model.py`):
+
+```powershell
+.\.venv\Scripts\python.exe main.py --save docs/hasil_main.txt
+.\.venv\Scripts\python.exe main.py --input examples/patient_valid.json
+```
+
+Tanpa argumen, main.py menjalankan P001 dan satu pasien tidak valid memakai
+node asli. `--demo` memakai probabilitas buatan hanya untuk uji routing; mode
+asli tidak pernah diam-diam beralih ke STUB.
+
+Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
+[jawaban revisi 3 dan tabel State](docs/REVISI_3_INTEGRASI.md),
+[diagram graph](docs/ALUR_PROTOTYPE.md), dan
+[hasil verifikasi](docs/VERIFIKASI_ADITHYA.md).
+Dependensi utama branch ini dipin ke versi yang diuji pada Python 3.14.2.
 
 ## Mulai di laptop sendiri
 
@@ -60,4 +88,3 @@ Jika belum punya akses, gunakan fork dan pull request.
 Second opinion dan explainer masuk tahap berikutnya. Enam node alur awal:
 intake, cleaning, classification, triage, recommendation, report
 (START dan END bukan agen).
-

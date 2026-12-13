@@ -14,4 +14,3 @@ Tidak ada dasar untuk menganggap model sudah berlaku pada pasien Indonesia.
 Target adalah kematian selama masa pengamatan, bukan risiko dalam 30 hari.
 
 Referensi: [Chicco dan Jurman, 2020](https://doi.org/10.1186/s12911-020-1023-5).
-
