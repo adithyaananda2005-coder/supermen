@@ -16,4 +16,3 @@ class PatientState(TypedDict, total=False):
     risk_category: RiskCategory
     recommendation: str
     report: str
-
