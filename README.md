@@ -1,3 +1,4 @@
+
 # Supermen
 
 Prototype akademik prioritisasi risiko pasien gagal jantung.
@@ -88,3 +89,387 @@ Jika belum punya akses, gunakan fork dan pull request.
 Second opinion dan explainer masuk tahap berikutnya. Enam node alur awal:
 intake, cleaning, classification, triage, recommendation, report
 (START dan END bukan agen).
+
+## Menjalankan bagian Niken
+
+Niken bertanggung jawab atas pengolahan dataset, preprocessing,
+training Random Forest, evaluasi model, cleaning node,
+dan classification node.
+
+Branch pengerjaan: `feat/niken-model`.
+
+### 1. File pengerjaan
+
+| File | Fungsi |
+|---|---|
+| train_model.py | Training, optimasi, dan evaluasi Random Forest |
+| nodes/cleaning.py | Preprocessing input pasien dan pemuatan model bundle |
+| nodes/classification.py | Menghasilkan probabilitas Random Forest |
+| tests/test_model.py | Pengujian preprocessing dan classification |
+| models/rf_bundle.joblib | Model dan preprocessor hasil training |
+| docs/evaluasi_awal.md | Dokumentasi evaluasi model awal |
+| docs/evaluasi_terbaru.md | Dokumentasi evaluasi setelah optimasi |
+
+### 2. Training model
+
+Jalankan perintah berikut dari folder utama repository:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe train_model.py
+```
+
+Training menghasilkan file:
+
+- `models/rf_bundle.joblib`
+- `docs/evaluasi_terbaru.md`
+
+Model bundle berisi preprocessor, model Random Forest,
+urutan fitur, dan informasi versi library.
+
+File model diabaikan oleh Git melalui aturan `models/*.joblib`
+pada .gitignore. Setiap anggota tim perlu menjalankan training
+untuk menghasilkan model pada environment masing-masing.
+
+### 3. Informasi dataset
+
+Dataset yang digunakan adalah Heart Failure Clinical Records
+Dataset dari UCI Machine Learning Repository.
+
+| Komponen | Keterangan |
+|---|---|
+| Jumlah data | 299 pasien |
+| Jumlah kolom awal | 13 |
+| Jumlah fitur input | 11 |
+| Target klasifikasi | DEATH_EVENT |
+| Jumlah kelas 0 | 203 |
+| Jumlah kelas 1 | 96 |
+| Missing values pada dataset | 0 |
+| Data training | 239 |
+| Data testing | 60 |
+| Pembagian dataset | Stratified 80:20 |
+| Random state | 42 |
+
+Sumber dataset:
+
+https://archive.ics.uci.edu/dataset/519/heart+failure+clinical+records
+
+### 4. Atribut input model
+
+| No. | Atribut | Keterangan | Satuan/Nilai |
+|---|---|---|---|
+| 1 | age | Usia pasien | Tahun |
+| 2 | anaemia | Status anemia | 0 atau 1 |
+| 3 | creatinine_phosphokinase | Kadar enzim CPK dalam darah | mcg/L |
+| 4 | diabetes | Status diabetes | 0 atau 1 |
+| 5 | ejection_fraction | Persentase darah yang dipompa keluar dari ventrikel pada setiap kontraksi | % |
+| 6 | high_blood_pressure | Status tekanan darah tinggi | 0 atau 1 |
+| 7 | platelets | Jumlah trombosit dalam darah | kiloplatelets/mL |
+| 8 | serum_creatinine | Kadar kreatinin dalam darah | mg/dL |
+| 9 | serum_sodium | Kadar natrium dalam darah | mEq/L |
+| 10 | sex | Jenis kelamin pasien | 0 = perempuan, 1 = laki-laki |
+| 11 | smoking | Status merokok | 0 atau 1 |
+
+Atribut DEATH_EVENT digunakan sebagai target klasifikasi:
+
+- 0: Tidak terjadi kematian selama periode pengamatan.
+- 1: Terjadi kematian selama periode pengamatan.
+
+Kolom time tidak digunakan sebagai fitur karena menunjukkan
+durasi follow-up yang belum tentu tersedia ketika prediksi
+awal dilakukan. Penggunaan atribut tersebut berpotensi
+menimbulkan data leakage.
+
+### 5. Preprocessing dan cleaning node
+
+Preprocessing dilakukan menggunakan ColumnTransformer
+dan SimpleImputer dengan ketentuan berikut:
+
+- Fitur numerik diimputasi menggunakan median.
+- Fitur biner diimputasi menggunakan modus.
+- Maksimal dua atribut kosong dapat ditangani.
+- Input dengan lebih dari dua atribut kosong tidak diproses
+  oleh cleaning node.
+- Cleaning node hanya menerima input dengan status valid.
+- Nilai fitur biner harus berupa 0 atau 1.
+- Nilai numerik harus finite.
+- Preprocessing dilatih hanya menggunakan data training,
+  termasuk pada setiap fold cross validation.
+- Urutan fitur mengikuti kontrak FEATURES pada schema.py.
+
+Cleaning node menghasilkan dua field:
+
+- cleaned_input: Dictionary berisi 11 atribut numerik.
+- imputed_fields: Daftar atribut yang mengalami imputasi.
+
+### 6. Optimasi pemuatan model
+
+Fungsi load_bundle() pada nodes/cleaning.py menggunakan
+decorator lru_cache(maxsize=1).
+
+Cache digunakan untuk menghindari pembacaan file model
+secara berulang ketika cleaning dan classification node
+menggunakan model bundle yang sama.
+
+Hasil pengujian cache:
+
+```text
+Same bundle: True
+CacheInfo(hits=1, misses=1, maxsize=1, currsize=1)
+```
+
+Jika model dilatih ulang, proses aplikasi perlu dijalankan
+ulang atau cache perlu dibersihkan agar model terbaru
+dapat digunakan.
+
+### 7. Optimasi Random Forest
+
+Model awal menggunakan RandomForestClassifier dengan
+100 pohon dan class_weight balanced.
+
+Optimasi model dilakukan menggunakan GridSearchCV dengan
+Stratified 5-Fold Cross Validation terhadap 48 kombinasi
+hyperparameter, sehingga menghasilkan 240 proses fitting.
+
+Hyperparameter yang diuji:
+
+| Parameter | Kombinasi |
+|---|---|
+| n_estimators | 100, 200 |
+| max_depth | None, 5, 10 |
+| min_samples_leaf | 1, 3 |
+| class_weight | balanced, balanced_subsample, {0:1, 1:3}, {0:1, 1:4} |
+
+Pemilihan konfigurasi terbaik dilakukan berdasarkan
+F1-score cross validation pada data training.
+
+Konfigurasi terbaik yang diperoleh:
+
+| Parameter | Nilai |
+|---|---|
+| n_estimators | 200 |
+| max_depth | 5 |
+| min_samples_leaf | 1 |
+| class_weight | balanced |
+| random_state | 42 |
+| Threshold evaluasi | 0.5 |
+
+### 8. Hasil cross validation
+
+| Metrik | Nilai |
+|---|---:|
+| Recall | 66.17% |
+| Precision | 62.48% |
+| F1-Score | 63.33% |
+| ROC-AUC | 77.92% |
+
+Hasil tersebut merupakan rata-rata skor cross validation
+dari konfigurasi model terpilih pada data training.
+
+### 9. Perbandingan hasil evaluasi model
+
+Evaluasi dilakukan menggunakan 60 data testing dengan
+threshold klasifikasi sebesar 0.5.
+
+| Metrik | Model Awal | Model Terbaru |
+|---|---:|---:|
+| Accuracy | 68.33% | 71.67% |
+| Precision | 50.00% | 54.55% |
+| Recall | 52.63% | 63.16% |
+| F1-Score | 51.28% | 58.54% |
+| ROC-AUC | 78.31% | 80.49% |
+
+Hasil evaluasi menunjukkan peningkatan recall dari
+52.63% menjadi 63.16%, atau sebesar 10.53 poin persentase.
+
+Model terbaru berhasil mendeteksi 12 dari 19 kasus positif,
+sedangkan model awal mendeteksi 10 dari 19 kasus positif.
+
+### 10. Confusion matrix
+
+Confusion matrix model awal:
+
+| Aktual / Prediksi | Kelas 0 | Kelas 1 |
+|---|---:|---:|
+| Kelas 0 | 31 | 10 |
+| Kelas 1 | 9 | 10 |
+
+Confusion matrix model terbaru:
+
+| Aktual / Prediksi | Kelas 0 | Kelas 1 |
+|---|---:|---:|
+| Kelas 0 | 31 | 10 |
+| Kelas 1 | 7 | 12 |
+
+Jumlah false negative berkurang dari 9 menjadi 7,
+sedangkan jumlah true positive meningkat dari 10 menjadi 12.
+
+Dokumentasi evaluasi lengkap:
+
+- [Evaluasi awal Random Forest](docs/evaluasi_awal.md)
+- [Evaluasi terbaru Random Forest](docs/evaluasi_terbaru.md)
+
+### 11. Classification node
+
+Classification node menerima cleaned_input yang telah
+diproses oleh cleaning node.
+
+Model Random Forest menggunakan predict_proba() untuk
+menghasilkan skor probabilitas kelas DEATH_EVENT = 1.
+
+Output classification node:
+
+- probability_rf: Nilai probabilitas antara 0 dan 1.
+
+Penentuan kategori risiko dilakukan oleh triage node
+berdasarkan kontrak berikut:
+
+| Kondisi | Kategori |
+|---|---|
+| p < 0.30 | LOW |
+| 0.30 <= p <= 0.60 | UNCERTAIN |
+| p > 0.60 | HIGH |
+| Input tidak valid | REVIEW |
+
+Threshold kategori tersebut berbeda dari threshold
+evaluasi klasifikasi model sebesar 0.5.
+
+### 12. Pengujian model
+
+Jalankan perintah berikut:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pytest tests/test_model.py -v
+```
+
+Pengujian mencakup:
+
+| No. | Pengujian | Hasil |
+|---|---|---|
+| 1 | Classification setelah imputasi | PASSED |
+| 2 | Probabilitas classification | PASSED |
+| 3 | Classification tanpa cleaning | PASSED |
+| 4 | Cleaning input lengkap | PASSED |
+| 5 | Cleaning atribut kosong | PASSED |
+| 6 | Penanganan input tidak valid | PASSED |
+| 7 | Struktur model bundle | PASSED |
+| 8 | Ketersediaan model | PASSED |
+| 9 | Penanganan atribut kosong melebihi batas | PASSED |
+
+Hasil pengujian terakhir:
+
+```text
+9 passed in 2.34s
+```
+
+Environment pengujian Niken menggunakan Python 3.12.10.
+
+### 13. Pengujian pasien simulasi
+
+Pengujian dilakukan menggunakan data pasien simulasi
+pada examples/patient_valid.json.
+
+Perintah pengujian cleaning dan classification node:
+
+```powershell
+python -c "import json; from nodes.cleaning import cleaning_node; from nodes.classification import classification_node; state = json.load(open('examples/patient_valid.json', encoding='utf-8')); state['is_valid'] = True; state.update(cleaning_node(state)); state.update(classification_node(state)); print(json.dumps(state, indent=2))"
+```
+
+Hasil pengujian:
+
+| Komponen | Hasil |
+|---|---|
+| Patient ID | SIM-001 |
+| Jumlah atribut input | 11 |
+| Cleaning node | Berhasil |
+| Classification node | Berhasil |
+| Imputed fields | [] |
+| Probability RF | 0.19363166021640538 |
+| Interpretasi kategori triage | LOW |
+
+Pengujian menggunakan model Random Forest asli, bukan stub.
+
+Status is_valid ditetapkan secara manual untuk menguji
+cleaning dan classification node secara terpisah.
+Kategori LOW merupakan interpretasi berdasarkan aturan
+triage, bukan hasil eksekusi triage node pada pengujian ini.
+
+### 14. Keterbatasan model
+
+- Dataset memiliki jumlah sampel yang relatif terbatas.
+- Model masih menghasilkan false negative.
+- Skor probabilitas belum dikalibrasi secara khusus.
+- Evaluasi awal dan terbaru menggunakan test set yang sama.
+- Model belum melalui validasi eksternal.
+- Threshold kategori risiko belum divalidasi secara klinis.
+- Model tidak menghasilkan estimasi risiko kematian dengan
+  horizon waktu klinis tertentu.
+- Sistem merupakan prototype simulasi akademik dan tidak
+  digunakan sebagai alat diagnosis atau pengambilan
+  keputusan klinis.
+
+### 15. Rencana pengembangan lanjutan
+
+Pengembangan berikutnya dapat mencakup:
+
+- Logistic Regression sebagai second opinion.
+- Feature importance sebagai dasar pengembangan explainer.
+- Evaluasi lanjutan terhadap performa model.
+- Integrasi dengan keseluruhan alur multi-agen.
+
+Pengembangan lanjutan dilakukan setelah integrasi enam
+node utama selesai dan telah diverifikasi oleh tim.
+
+
+### 16. Verifikasi pasien P001 sesuai pembagian tugas
+
+Pengujian tambahan dilakukan menggunakan data pasien P001
+yang tersedia pada main.py sesuai dokumen pembagian tugas
+Tim Supermen.
+
+Perintah pengujian:
+
+```powershell
+python -c "import json; from main import P001; from nodes.cleaning import cleaning_node; from nodes.classification import classification_node; state = {**P001, 'is_valid': True}; state.update(cleaning_node(state)); state.update(classification_node(state)); print(json.dumps(state, indent=2))"
+```
+
+Hasil pengujian:
+
+| Komponen | Hasil |
+|---|---|
+| Patient ID | P001 |
+| Jumlah atribut | 11 |
+| Cleaning node | Berhasil |
+| Classification node | Berhasil |
+| Imputed fields | [] |
+| Probability RF | 0.8571610340507765 |
+| Skor probabilitas | 85.72% |
+| Interpretasi kategori triage | HIGH |
+
+Pengujian menggunakan model Random Forest asli hasil
+optimasi, bukan stub. Status is_valid ditetapkan secara
+manual untuk menguji cleaning dan classification node
+secara terpisah.
+
+### 17. Hasil pengujian akhir
+
+Pengujian seluruh test suite dilakukan setelah optimasi
+Random Forest dan penambahan cache model bundle.
+
+```powershell
+python -m pytest -v
+```
+
+Hasil pengujian:
+
+- Pengujian model: 9 passed.
+- Pengujian routing: 22 passed.
+- Pengujian triage: 23 passed.
+- Total: 54 passed.
+- Waktu pengujian: 3.50 detik.
+
+Seluruh pengujian yang tersedia berhasil. Beberapa
+pengujian routing masih menggunakan stub sehingga
+verifikasi integrasi seluruh node asli tetap dilakukan
+setelah semua pull request anggota tim digabungkan.
