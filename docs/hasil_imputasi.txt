@@ -1,0 +1,35 @@
+============================================================
+Pasien       : SIM-003
+Jalur        : intake -> cleaning -> classification -> triage -> recommendation -> report
+Kategori     : UNCERTAIN
+Probabilitas : 0.5260
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : SIM-003
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+- Fitur yang memerlukan imputasi: platelets, serum_sodium
+
+PREPROCESSING
+Fitur diimputasi   : platelets, serum_sodium
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 52.60%
+Kategori Risiko    : UNCERTAIN
+
+REKOMENDASI
+Hasil prediksi memerlukan peninjauan lebih lanjut oleh tenaga kesehatan.
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================

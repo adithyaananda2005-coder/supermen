@@ -1,0 +1,69 @@
+============================================================
+Pasien       : P001
+Jalur        : intake -> cleaning -> classification -> triage -> recommendation -> report
+Kategori     : HIGH
+Probabilitas : 0.8572
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P001
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+
+PREPROCESSING
+Fitur diimputasi   : Tidak ada
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 85.72%
+Kategori Risiko    : HIGH
+
+REKOMENDASI
+Prioritaskan peninjauan hasil oleh tenaga kesehatan untuk menentukan tindak lanjut yang sesuai.
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : P002-INVALID
+Jalur        : intake -> recommendation -> report
+Kategori     : REVIEW
+Probabilitas : tidak dihitung
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P002-INVALID
+Status Validasi    : TIDAK VALID
+
+CATATAN VALIDASI
+- Terdapat 3 fitur kosong. Maksimal 2 fitur diperbolehkan.
+- Fitur kosong: anaemia, ejection_fraction, platelets
+
+PREPROCESSING
+Fitur diimputasi   : Tidak dilakukan
+
+HASIL KLASIFIKASI
+Probabilitas RF    : Tidak dihitung
+Kategori Risiko    : REVIEW
+
+REKOMENDASI
+Lengkapi atau periksa ulang data pasien. Prediksi belum dilakukan karena data tidak valid.
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
