@@ -39,6 +39,40 @@ Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
 [hasil verifikasi](docs/VERIFIKASI_ADITHYA.md).
 Dependensi utama branch ini dipin ke versi yang diuji pada Python 3.14.2.
 
+## Chatbot supermen_chat
+
+Agen percakapan di depan graph `supermen`. LLM Groq (lewat LangChain) membaca
+data pasien dari bahasa sehari-hari, menanyakan data yang kurang, lalu
+menjalankan graph `supermen` yang sama sebagai sub-graph. Probabilitas dan
+kategori selalu berasal dari Random Forest, bukan dikarang LLM. Alur dan aturan
+routing dijelaskan di awal [chat_graph.py](chat_graph.py).
+
+1. Pasang dependensi: `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`
+   (menambah `langchain-groq`, `python-dotenv`, dan `streamlit`).
+2. Salin `.env.example` menjadi `.env`, lalu isi `GROQ_API_KEY=gsk_...` dari
+   https://console.groq.com/keys. `GROQ_MODEL` boleh dikosongkan (default
+   `openai/gpt-oss-120b`). Jangan commit `.env`.
+3. Model harus sudah dilatih (`python train_model.py`).
+
+Mengobrol lewat terminal:
+
+```powershell
+.\.venv\Scripts\python.exe chat_cli.py
+.\.venv\Scripts\python.exe chat_cli.py "Pasien laki-laki 65 tahun, ..." "CPK 582, trombosit 265 ribu."
+```
+
+Halaman web (Streamlit): `.\.venv\Scripts\streamlit.exe run app.py`, lalu buka
+http://localhost:8501. Halaman "Konsultasi" berisi chat, kartu hasil, dan panel
+data pasien. Halaman "Alur Sistem" menampilkan diagram agen yang dibaca dari
+graph asli (`flow_diagram.py`), tabel tugas tiap node, dan mode langkah demi
+langkah untuk presentasi.
+
+Tab Chat di LangSmith Studio: jalankan `.\.venv\Scripts\langgraph.exe dev`,
+buka URL Studio yang dicetak, pilih graph `supermen_chat`, lalu buka tab Chat.
+Satu thread Studio sama dengan satu percakapan; buat thread baru untuk pasien
+dari awal. Tes chatbot (`tests/test_chat.py`) memakai LLM palsu dan tidak
+memanggil Groq.
+
 ## Mulai di laptop sendiri
 
 Clone repository, buka folder supermen di VS Code, lalu jalankan di PowerShell:

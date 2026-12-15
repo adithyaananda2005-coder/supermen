@@ -120,7 +120,8 @@ def test_graph_studio_punya_enam_node_dan_cabang():
 
 def test_langgraph_json_menunjuk_graph_py():
     config = json.loads((ROOT / "langgraph.json").read_text(encoding="utf-8"))
-    assert config["graphs"] == {"supermen": "./graph.py:graph"}
+    # supermen_chat (chat_graph.py) diuji di tests/test_chat.py.
+    assert config["graphs"]["supermen"] == "./graph.py:graph"
 
 
 # ---------- pasien contoh di main.py ----------

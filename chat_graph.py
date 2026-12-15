@@ -1,0 +1,500 @@
+"""Chatbot Supermen: agen percakapan di depan graph "supermen" (6 node).
+
+Alur graph "supermen_chat":
+    chat_intake -> general_answer                      (pertanyaan umum)
+    chat_intake -> ask_missing                         (data belum cukup)
+    chat_intake -> run_supermen -> chat_response       (data cukup)
+
+Aturan:
+- Lebih dari MAX_MISSING atribut kosong selalu ditanyakan. Sisa 1..MAX_MISSING
+  ditanyakan sekali; pesan berikutnya diproses dan sisanya diimputasi (Niken).
+- Hasil LOW/UNCERTAIN/HIGH mengosongkan collected_input (pasien berikutnya).
+- Hasil REVIEW menyimpan collected_input; pengguna cukup mengirim nilai yang
+  diperbaiki, lalu data diproses ulang dengan ID pasien yang sama.
+- include_notices=True (default, dipakai CLI dan Studio): setiap balasan memuat
+  penafian, dan jawaban umum memuat paragraf kemampuan. Halaman web memakai
+  include_notices=False karena penafian sudah tampil tetap di bawah kotak ketik;
+  penafian tetap ada di dalam laporan lengkap.
+
+LLM (ChatGroq lewat LangChain) hanya dipakai untuk memahami bahasa awam dan
+menulis kalimat ramah. Probabilitas dan kategori risiko selalu berasal dari
+graph "supermen" (Random Forest) dan disisipkan oleh kode, bukan oleh LLM.
+"""
+import os
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any, Literal, TypedDict
+
+from dotenv import load_dotenv
+from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
+from langgraph.graph import END, START, StateGraph
+from langgraph.graph.message import add_messages
+from pydantic import BaseModel, ConfigDict, Field
+
+from schema import BINARY_FEATURES, FEATURES, MAX_MISSING
+
+BASE_DIR = Path(__file__).resolve().parent
+# Di luar Studio (CLI, skrip, tes) .env dimuat dari sini. Nilai yang sudah
+# ada di environment tidak ditimpa.
+load_dotenv(BASE_DIR / ".env")
+
+# Model produksi Groq yang mendukung structured output strict
+# (console.groq.com/docs/models dan /docs/structured-outputs, Desember 2026).
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+DISCLAIMER = (
+    "Penafian: Supermen adalah prototype simulasi akademik. Hasilnya bukan "
+    "diagnosis dan bukan pengganti penilaian tenaga kesehatan."
+)
+CAPABILITIES = (
+    "Saya bisa menerima 11 data klinis pasien (umur, jenis kelamin, anemia, "
+    "diabetes, hipertensi, kebiasaan merokok, fraksi ejeksi, CPK, trombosit, "
+    "kreatinin, dan natrium), lalu menjalankan model Random Forest Supermen "
+    "untuk menghasilkan kategori risiko simulasi."
+)
+
+# Nama atribut dalam bahasa awam, untuk pertanyaan dan penjelasan ke pengguna.
+FRIENDLY_NAMES: dict[str, str] = {
+    "age": "umur (tahun)",
+    "anaemia": "ada atau tidaknya anemia",
+    "creatinine_phosphokinase": "kadar CPK / creatine phosphokinase (mcg/L)",
+    "diabetes": "ada atau tidaknya diabetes",
+    "ejection_fraction": "fraksi ejeksi / ejection fraction jantung (%)",
+    "high_blood_pressure": "ada atau tidaknya hipertensi (tekanan darah tinggi)",
+    "platelets": "jumlah trombosit (per mL darah, misalnya 265 ribu)",
+    "serum_creatinine": "kadar kreatinin serum (mg/dL)",
+    "serum_sodium": "kadar natrium serum (mEq/L)",
+    "sex": "jenis kelamin",
+    "smoking": "kebiasaan merokok (ya atau tidak)",
+}
+
+MessageKind = Literal["data_pasien", "pertanyaan_umum"]
+
+
+class PatientExtraction(BaseModel):
+    """Atribut pasien yang disebut di pesan terakhir; null jika tidak disebut."""
+
+    # Docstring di atas ikut terkirim ke LLM sebagai deskripsi skema.
+    # Semua atribut opsional dalam arti boleh null, tetapi tanpa default:
+    # structured output strict Groq mensyaratkan semua field "required".
+    # extra="forbid" -> additionalProperties: false, syarat structured output strict.
+    model_config = ConfigDict(extra="forbid")
+
+    jenis_pesan: MessageKind = Field(
+        description="data_pasien jika pesan berisi nilai/data pasien atau menjawab "
+        "pertanyaan tentang data pasien; pertanyaan_umum jika berupa pertanyaan, "
+        "sapaan, atau obrolan tanpa data pasien."
+    )
+    age: float | None = Field(description="Umur pasien dalam tahun.")
+    anaemia: Literal[0, 1] | None = Field(
+        description="Anemia: 1 jika ada anemia, 0 jika disebut tidak anemia."
+    )
+    creatinine_phosphokinase: float | None = Field(
+        description="Kadar CPK (creatine phosphokinase) dalam mcg/L."
+    )
+    diabetes: Literal[0, 1] | None = Field(
+        description="Diabetes: 1 jika ada, 0 jika disebut tidak diabetes."
+    )
+    ejection_fraction: float | None = Field(
+        description="Fraksi ejeksi jantung dalam persen, tanpa tanda %."
+    )
+    high_blood_pressure: Literal[0, 1] | None = Field(
+        description="Hipertensi/darah tinggi: 1 jika ada, 0 jika disebut tidak hipertensi.",
+    )
+    platelets: float | None = Field(
+        description="Jumlah trombosit per mL darah (265 ribu = 265000)."
+    )
+    serum_creatinine: float | None = Field(
+        description="Kadar kreatinin serum dalam mg/dL (1,9 = 1.9)."
+    )
+    serum_sodium: float | None = Field(
+        description="Kadar natrium/sodium serum dalam mEq/L."
+    )
+    sex: Literal[0, 1] | None = Field(
+        description="Jenis kelamin: laki-laki/pria = 1, perempuan/wanita = 0."
+    )
+    smoking: Literal[0, 1] | None = Field(
+        description="Merokok: 1 jika merokok, 0 jika disebut tidak merokok."
+    )
+
+
+EXTRACTION_PROMPT = """Kamu mengekstrak data pasien gagal jantung dari pesan pengguna
+berbahasa Indonesia untuk sebuah simulasi akademik.
+
+Aturan:
+- Isi hanya atribut yang disebut jelas di PESAN PENGGUNA. Atribut lain bernilai null.
+  Jangan menebak dan jangan memakai nilai contoh.
+- Laki-laki/pria = sex 1; perempuan/wanita = sex 0.
+- anaemia, diabetes, high_blood_pressure, smoking: disebut ada/ya = 1;
+  disebut "tidak ..."/"tanpa ..."/"bukan perokok" = 0.
+- Hipertensi atau darah tinggi = high_blood_pressure.
+- CPK = creatinine_phosphokinase. Kreatinin = serum_creatinine.
+  Natrium atau sodium = serum_sodium. EF atau fraksi ejeksi = ejection_fraction.
+- Koma adalah pemisah desimal: "1,9" = 1.9. Titik di antara kelompok tiga angka
+  adalah pemisah ribuan: "265.000" = 265000.
+- "ribu" berarti dikali 1000 dan "juta" dikali 1000000: trombosit "265 ribu" = 265000.
+- ejection_fraction ditulis sebagai angka persen tanpa tanda %: "20%" = 20.
+- Jika pesan asisten sebelumnya menanyakan sesuatu dan pengguna menjawab singkat
+  (misalnya "tidak"), pakai konteks itu untuk menentukan atributnya.
+- jenis_pesan = data_pasien jika pesan berisi data pasien; pertanyaan_umum jika
+  pesan berupa pertanyaan atau sapaan tanpa data pasien."""
+
+GENERAL_PROMPT = """Kamu adalah chatbot Supermen, prototype simulasi akademik
+prioritisasi risiko pasien gagal jantung. Jawab dalam bahasa Indonesia, singkat
+(paling banyak 4 kalimat), dan sopan. Boleh menjelaskan pengertian umum.
+Jangan memberi diagnosis, nama atau dosis obat, maupun saran medis spesifik;
+arahkan ke tenaga kesehatan bila perlu. Jangan menulis penafian; sistem akan
+menambahkannya sendiri."""
+
+RESPONSE_PROMPT = """Kamu adalah chatbot Supermen, prototype simulasi akademik.
+Tulis 2-3 kalimat ramah dalam bahasa Indonesia yang menjelaskan arti kategori
+hasil simulasi dan tindak lanjut umum sesuai rekomendasi yang diberikan.
+DILARANG menulis angka, persentase, atau probabilitas apa pun; sistem akan
+menampilkannya sendiri. Jangan memberi diagnosis atau saran medis spesifik.
+Jangan menulis penafian; sistem akan menambahkannya sendiri."""
+
+
+class ChatState(TypedDict, total=False):
+    # add_messages: pesan baru ditambahkan, dipakai tab Chat LangSmith Studio.
+    messages: Annotated[list[AnyMessage], add_messages]
+    collected_input: dict[str, Any]
+    message_kind: MessageKind
+    missing_asked: bool
+    patient_count: int
+    # Hasil sub-graph "supermen".
+    patient_id: str
+    is_valid: bool
+    validation_notes: list[str]
+    imputed_fields: list[str]
+    probability_rf: float | None
+    risk_category: str
+    recommendation: str
+    report: str
+    # Urutan node graph "supermen" yang dilewati pada pemrosesan terakhir,
+    # misalnya intake > cleaning > ... > report, atau intake > recommendation > report.
+    supermen_path: list[str]
+
+
+def run_subgraph(subgraph, inputs: dict) -> tuple[dict, list[str]]:
+    """Jalankan graph supermen dan catat urutan node yang dilewati.
+
+    stream_mode "updates" memberi nama node per langkah; "values" memberi state
+    lengkap setelah tiap langkah, sehingga state terakhir sama dengan hasil invoke().
+    """
+    path: list[str] = []
+    final: dict = dict(inputs)
+    for mode, chunk in subgraph.stream(inputs, stream_mode=["updates", "values"]):
+        if mode == "updates":
+            path.extend(chunk)
+        else:
+            final = chunk
+    return final, path
+
+
+# ---------- fungsi bantu (tanpa LLM, mudah diuji) ----------
+
+def missing_fields(collected: dict[str, Any] | None) -> list[str]:
+    collected = collected or {}
+    return [name for name in FEATURES if collected.get(name) is None]
+
+
+def merge_extraction(collected: dict[str, Any] | None, extraction: PatientExtraction) -> dict[str, Any]:
+    """Gabungkan atribut baru ke data lama; nilai baru menimpa nilai lama."""
+    merged = dict(collected or {})
+    for name in FEATURES:
+        value = getattr(extraction, name)
+        if value is None:
+            continue
+        if name in BINARY_FEATURES:
+            value = int(value)
+        merged[name] = value
+    return merged
+
+
+def route_after_chat_intake(state: ChatState) -> Literal["general_answer", "ask_missing", "run_supermen"]:
+    """Pertanyaan umum dijawab langsung; data kurang ditanyakan; data cukup diproses.
+
+    Lebih dari MAX_MISSING atribut kosong selalu ditanyakan. Jika masih ada 1..MAX_MISSING
+    atribut kosong, chatbot bertanya sekali; pada pesan berikutnya sisa atribut
+    diimputasi oleh node cleaning milik Niken.
+    """
+    if state.get("message_kind") == "pertanyaan_umum":
+        return "general_answer"
+    missing = missing_fields(state.get("collected_input"))
+    if len(missing) > MAX_MISSING:
+        return "ask_missing"
+    if missing and not state.get("missing_asked"):
+        return "ask_missing"
+    return "run_supermen"
+
+
+_CAPABILITY_QUESTION = re.compile(
+    r"bisa apa|apa (saja )?yang (bisa|dapat)|bantu apa|kemampuan|fitur|"
+    r"data apa|butuh data|dibutuhkan|diperlukan|cara (pakai|memakai|menggunakan)"
+)
+
+
+def asks_capabilities(text: str) -> bool:
+    """Apakah pengguna bertanya apa yang bisa dilakukan atau data apa yang dibutuhkan."""
+    return bool(_CAPABILITY_QUESTION.search((text or "").lower()))
+
+
+def friendly(text: str) -> str:
+    """Ganti nama kolom di catatan validasi dengan bahasa awam."""
+    for name in sorted(FEATURES, key=len, reverse=True):
+        text = text.replace(name, FRIENDLY_NAMES[name])
+    return text
+
+
+def format_probability(probability: float) -> str:
+    """Format yang sama dengan laporan node report (Devina)."""
+    return f"{probability:.2%}"
+
+
+def _last_message_text(messages: list[AnyMessage], cls: type) -> str:
+    for message in reversed(messages or []):
+        if isinstance(message, cls):
+            return message.text
+    return ""
+
+
+_DIGIT = re.compile(r"\d")
+
+
+def _safe_paragraph(text: str, fallback: str) -> str:
+    """Kalimat LLM yang memuat angka dibuang, agar angka hanya berasal dari kode."""
+    text = (text or "").strip()
+    if not text or _DIGIT.search(text):
+        return fallback
+    return text
+
+
+# ---------- LLM ----------
+
+def make_llm():
+    """Buat ChatGroq dari environment. Pesan error jelas jika kunci belum ada."""
+    api_key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError(
+            "GROQ_API_KEY belum diatur. Salin .env.example menjadi .env lalu isi "
+            "GROQ_API_KEY=gsk_... (buat di https://console.groq.com/keys)."
+        )
+    from langchain_groq import ChatGroq
+
+    model = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+    return ChatGroq(model=model, api_key=api_key, temperature=0, max_retries=2)
+
+
+def _call_llm(fn: Callable[[], Any]) -> Any:
+    """Terjemahkan error autentikasi dan model Groq menjadi pesan yang jelas."""
+    try:
+        import groq
+    except ImportError:  # LLM palsu di tes tidak membutuhkan paket groq.
+        return fn()
+    try:
+        return fn()
+    except groq.AuthenticationError as exc:
+        raise RuntimeError(
+            "GROQ_API_KEY ditolak Groq (401). Periksa kunci di .env; kunci Groq "
+            "diawali gsk_ dan dibuat di https://console.groq.com/keys."
+        ) from exc
+    except groq.NotFoundError as exc:
+        model = os.environ.get("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+        raise RuntimeError(
+            f"Model Groq '{model}' tidak tersedia. Ubah GROQ_MODEL di .env "
+            "sesuai https://console.groq.com/docs/models."
+        ) from exc
+
+
+# ---------- perakitan graph ----------
+
+def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_notices=True):
+    """Rakit graph supermen_chat.
+
+    llm: model chat LangChain; default ChatGroq dibuat saat pertama dipakai.
+    supermen_graph: graph 6 node; default build_graph() dari graph.py (ketat).
+    checkpointer: untuk CLI/tes. Studio menyediakan penyimpanan thread sendiri.
+    include_notices: False untuk halaman web. Balasan tanpa penafian, paragraf
+        kemampuan hanya jika ditanya, dan jawaban hasil tanpa baris angka
+        (kartu hasil di halaman web membaca angka langsung dari state).
+        Routing, sub-graph, dan isi state tidak berubah.
+    """
+    cache: dict[str, Any] = {}
+
+    def get_llm():
+        if llm is not None:
+            return llm
+        if "llm" not in cache:
+            cache["llm"] = make_llm()
+        return cache["llm"]
+
+    def get_supermen():
+        if supermen_graph is not None:
+            return supermen_graph
+        if "supermen" not in cache:
+            from graph import build_graph
+
+            cache["supermen"] = build_graph()
+        return cache["supermen"]
+
+    def chat_intake(state: ChatState) -> ChatState:
+        messages = state.get("messages", [])
+        user_text = _last_message_text(messages, HumanMessage)
+        previous = _last_message_text(messages[:-1], AIMessage)
+        prompt = f"PESAN PENGGUNA:\n{user_text}"
+        if previous:
+            prompt = f"PESAN ASISTEN SEBELUMNYA (konteks):\n{previous}\n\n{prompt}"
+        extractor = get_llm().with_structured_output(
+            PatientExtraction, method="json_schema", strict=True
+        )
+        extraction: PatientExtraction = _call_llm(
+            lambda: extractor.invoke([SystemMessage(EXTRACTION_PROMPT), HumanMessage(prompt)])
+        )
+        return {
+            "message_kind": extraction.jenis_pesan,
+            "collected_input": merge_extraction(state.get("collected_input"), extraction),
+        }
+
+    def general_answer(state: ChatState) -> ChatState:
+        user_text = _last_message_text(state.get("messages", []), HumanMessage)
+        reply = _call_llm(
+            lambda: get_llm().invoke([SystemMessage(GENERAL_PROMPT), HumanMessage(user_text)])
+        )
+        parts = [(reply.text or "").strip()]
+        if include_notices or asks_capabilities(user_text):
+            parts.append(CAPABILITIES)
+        collected = state.get("collected_input") or {}
+        if collected and include_notices:
+            parts.append(
+                f"Data pasien yang sudah tercatat: {len(collected)} dari {len(FEATURES)} "
+                "atribut. Silakan lanjutkan kapan saja."
+            )
+        if include_notices:
+            parts.append(DISCLAIMER)
+        return {"messages": [AIMessage("\n\n".join(p for p in parts if p))]}
+
+    def ask_missing(state: ChatState) -> ChatState:
+        collected = state.get("collected_input") or {}
+        missing = missing_fields(collected)
+        lines = []
+        if collected:
+            lines.append(f"Terima kasih, {len(collected)} dari {len(FEATURES)} data sudah tercatat.")
+        lines.append("Supaya bisa diproses, mohon lengkapi data berikut:")
+        lines += [f"- {FRIENDLY_NAMES[name]}" for name in missing]
+        if len(missing) <= MAX_MISSING:
+            lines.append(
+                "Jika data ini tidak tersedia, kirim pesan apa saja tanpa nilai tersebut; "
+                "sistem akan mengisinya dengan imputasi (nilai tengah data latih)."
+            )
+        if include_notices:
+            lines.append(DISCLAIMER)
+        return {"messages": [AIMessage("\n".join(lines))], "missing_asked": True}
+
+    def run_supermen(state: ChatState) -> ChatState:
+        # Nomor pasien baru dipakai sampai ada hasil akhir; perbaikan setelah
+        # REVIEW tetap memakai ID yang sama.
+        patient_id = f"CHAT-{state.get('patient_count', 0) + 1:03d}"
+        collected = state.get("collected_input") or {}
+        # Atribut kosong dikirim sebagai None: intake (Devina) dan cleaning (Niken)
+        # yang memutuskan validasi dan imputasinya.
+        raw_input = {name: collected.get(name) for name in FEATURES}
+        result, path = run_subgraph(
+            get_supermen(), {"patient_id": patient_id, "raw_input": raw_input}
+        )
+        return {
+            "supermen_path": path,
+            "patient_id": patient_id,
+            "is_valid": result.get("is_valid"),
+            "validation_notes": result.get("validation_notes", []),
+            "imputed_fields": result.get("imputed_fields", []),
+            "probability_rf": result.get("probability_rf"),
+            "risk_category": result["risk_category"],
+            "recommendation": result.get("recommendation", ""),
+            "report": result.get("report", ""),
+        }
+
+    def chat_response(state: ChatState) -> ChatState:
+        category = state["risk_category"]
+        recommendation = state.get("recommendation", "")
+        patient_id = state.get("patient_id")
+        notes = [friendly(note) for note in state.get("validation_notes", [])]
+
+        context = f"Kategori hasil simulasi: {category}\nRekomendasi sistem: {recommendation}"
+        if category == "REVIEW":
+            context += (
+                "\nData tidak valid. Catatan validasi:\n" + "\n".join(notes)
+                + "\nData lain sudah tersimpan; pengguna cukup mengirim nilai yang salah saja."
+            )
+        reply = _call_llm(
+            lambda: get_llm().invoke([SystemMessage(RESPONSE_PROMPT), HumanMessage(context)])
+        )
+        paragraph = _safe_paragraph(reply.text, recommendation)
+
+        if category == "REVIEW":
+            lines = [
+                f"Data pasien {patient_id} belum bisa diproses (kategori REVIEW).",
+                "Prediksi tidak dijalankan karena ada data yang perlu diperbaiki:",
+                *[f"- {note}" for note in notes],
+                "",
+                paragraph,
+                "",
+                "Data lain sudah tersimpan. Cukup kirim nilai yang diperbaiki saja "
+                "(misalnya \"EF-nya 25%\"), lalu saya proses ulang.",
+            ]
+            lines += ["", "Laporan lengkap:", state.get("report", "")]
+            if include_notices:
+                lines += ["", DISCLAIMER]
+            # REVIEW: data lama tetap disimpan agar pengguna cukup mengirim perbaikan.
+            return {"messages": [AIMessage("\n".join(lines))]}
+
+        imputed = state.get("imputed_fields") or []
+        imputed_text = ", ".join(FRIENDLY_NAMES[n] for n in imputed) if imputed else "tidak ada"
+        if include_notices:
+            lines = [
+                f"Hasil simulasi untuk pasien {patient_id}:",
+                f"- Kategori risiko: {category}",
+                f"- Probabilitas model Random Forest: {format_probability(state['probability_rf'])}",
+                f"- Data yang diimputasi: {imputed_text}",
+                "",
+                paragraph,
+                "",
+                "Laporan lengkap:",
+                state.get("report", ""),
+                "",
+                DISCLAIMER,
+            ]
+        else:
+            # Kategori, probabilitas, dan imputasi tampil di kartu hasil (dari state).
+            lines = [paragraph, "", "Laporan lengkap:", state.get("report", "")]
+        # LOW, UNCERTAIN, HIGH: hasil akhir. Pasien berikutnya mulai dari awal.
+        return {
+            "messages": [AIMessage("\n".join(lines))],
+            "collected_input": {},
+            "missing_asked": False,
+            "patient_count": state.get("patient_count", 0) + 1,
+        }
+
+    builder = StateGraph(ChatState)
+    builder.add_node("chat_intake", chat_intake)
+    builder.add_node("general_answer", general_answer)
+    builder.add_node("ask_missing", ask_missing)
+    builder.add_node("run_supermen", run_supermen)
+    builder.add_node("chat_response", chat_response)
+
+    builder.add_edge(START, "chat_intake")
+    builder.add_conditional_edges(
+        "chat_intake",
+        route_after_chat_intake,
+        {"general_answer": "general_answer", "ask_missing": "ask_missing", "run_supermen": "run_supermen"},
+    )
+    builder.add_edge("run_supermen", "chat_response")
+    builder.add_edge("general_answer", END)
+    builder.add_edge("ask_missing", END)
+    builder.add_edge("chat_response", END)
+    return builder.compile(checkpointer=checkpointer)
+
+
+# Objek yang dibaca LangSmith Studio (langgraph.json -> ./chat_graph.py:graph).
+# Tidak membuat LLM dan tidak memuat model saat import.
+graph = build_chat_graph()
