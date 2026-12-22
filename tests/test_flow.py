@@ -67,7 +67,7 @@ def test_semua_edge_graph_asli_ada_di_dot_dengan_label_bersyarat(graphs):
         a = dot_id(SUP, START) if dst == SUBGRAPH_NODE else dot_id(CHAT, dst)
         b = dot_id(SUP, END) if src == SUBGRAPH_NODE else dot_id(CHAT, src)
         assert re.search(rf"^\s*{b} -> {a} \[", dot, re.M), (src, dst)
-    for label in ("pertanyaan umum", "data kurang", "data cukup"):
+    for label in ("tentang sistem", "di luar cakupan", "data kurang", "data cukup"):
         assert f'label=" {label} "' in dot
 
 
@@ -100,7 +100,7 @@ def test_diagram_mengikuti_kode_bukan_gambar_manual(graphs):
 def test_semua_node_punya_peran_dan_penjelasan(graphs):
     rows = flow_diagram.node_rows(*graphs)
     assert [r["Node"] for r in rows] == [
-        "chat_intake", "general_answer", "ask_missing", "run_supermen", "chat_response", *SIX
+        "chat_intake", "general_answer", "out_of_scope", "ask_missing", "run_supermen", "chat_response", *SIX
     ]
     assert {r["Agen"] for r in rows} == {role.name for role in flow_diagram.ROLES.values()}
     assert next(r for r in rows if r["Node"] == "classification")["Agen"] == "Agen Prediksi"
@@ -182,3 +182,21 @@ def test_tabel_field_menulis_sesuai_update_node_asli(raw):
     for update in build_graph().stream({"patient_id": "X", "raw_input": dict(raw)}, stream_mode="updates"):
         for name, written in update.items():
             assert set(written or {}) <= set(NODE_INFO[name]["writes"]), name
+
+
+def test_node_out_of_scope_ada_di_diagram(graphs):
+    chat_g, sup_g = graphs
+    chat_nodes, chat_edges = graph_structure(chat_g)
+    assert "out_of_scope" in chat_nodes
+    assert ("chat_intake", "out_of_scope", True) in chat_edges
+    assert ("out_of_scope", END, False) in chat_edges
+    dot = build_dot(chat_g, sup_g)
+    assert re.search(r"^\s*chat_out_of_scope \[", dot, re.M)
+    assert re.search(r'chat_chat_intake -> chat_out_of_scope \[label=" di luar cakupan ", style="dashed"', dot)
+    assert re.search(r"^\s*chat_out_of_scope -> chat___end__ \[", dot, re.M)
+    row = next(r for r in flow_diagram.node_rows(chat_g, sup_g) if r["Node"] == "out_of_scope")
+    assert row["Agen"] == "Agen Penjaga Cakupan" and "tanpa LLM" in row["Tugas"]
+    # Sorotan: pertanyaan di luar cakupan hanya melewati chat_intake > out_of_scope.
+    fills = node_fills(build_dot(chat_g, sup_g, highlight=["chat_intake", "out_of_scope"]))
+    assert fills["chat_out_of_scope"] != flow_diagram.FADED.fill
+    assert fills["chat_general_answer"] == flow_diagram.FADED.fill

@@ -13,6 +13,8 @@ from chat_graph import (
     DISCLAIMER,
     FRIENDLY_NAMES,
     CAPABILITIES,
+    OUT_OF_SCOPE_MESSAGE,
+    SYSTEM_FACTS,
     PatientExtraction,
     asks_capabilities,
     build_chat_graph,
@@ -34,9 +36,16 @@ P001_PART1 = {k: v for k, v in P001_RAW.items() if k not in ("creatinine_phospho
 P001_PART2 = {"creatinine_phosphokinase": 582, "platelets": 265000}
 
 
-def extraction(kind="data_pasien", **values):
-    """PatientExtraction dengan atribut yang tidak disebut bernilai None."""
-    return PatientExtraction(jenis_pesan=kind, **{name: values.get(name) for name in FEATURES})
+def extraction(kind="data_pasien", topic=None, **values):
+    """PatientExtraction dengan atribut yang tidak disebut bernilai None.
+
+    Pertanyaan tanpa topic dianggap "tentang_sistem" (dijawab general_answer).
+    """
+    if kind == "pertanyaan_umum" and topic is None:
+        topic = "tentang_sistem"
+    return PatientExtraction(
+        jenis_pesan=kind, topik_pertanyaan=topic, **{name: values.get(name) for name in FEATURES}
+    )
 
 
 class FakeStructured:
@@ -123,11 +132,18 @@ class Chat:
         return state["messages"][-1].text
 
 
-# ---------- routing ketiga cabang ----------
+# ---------- routing keempat cabang ----------
 
 def test_route_pertanyaan_umum_ke_general_answer():
-    state = {"message_kind": "pertanyaan_umum", "collected_input": dict(P001_RAW)}
+    state = {"message_kind": "pertanyaan_umum", "question_topic": "tentang_sistem",
+             "collected_input": dict(P001_RAW)}
     assert route_after_chat_intake(state) == "general_answer"
+
+
+@pytest.mark.parametrize("topic", ["di_luar_cakupan", None])
+def test_route_di_luar_cakupan_ke_out_of_scope(topic):
+    state = {"message_kind": "pertanyaan_umum", "question_topic": topic, "collected_input": dict(P001_RAW)}
+    assert route_after_chat_intake(state) == "out_of_scope"
 
 
 def test_route_data_kurang_ke_ask_missing():
@@ -155,7 +171,7 @@ def test_tiga_cabang_lewat_graph():
         extraction(**P001_PART2),
     ])
     chat = Chat(llm, FakeSupermen())
-    chat.send("Apa itu gagal jantung?")
+    chat.send("Apa arti ejection fraction?")
     assert chat.path == ["chat_intake", "general_answer"]
     chat.send("Pasien laki-laki 65 tahun ...")
     assert chat.path == ["chat_intake", "ask_missing"]
@@ -317,9 +333,9 @@ def test_pasien_kedua_mendapat_id_baru():
 # ---------- pertanyaan umum ----------
 
 def test_general_answer_selalu_dengan_penafian():
-    llm = FakeLLM([extraction("pertanyaan_umum")], replies=["Gagal jantung adalah kondisi ..."])
-    answer = Chat.answer(Chat(llm).send("Apa itu gagal jantung?"))
-    assert answer.startswith("Gagal jantung adalah kondisi")
+    llm = FakeLLM([extraction("pertanyaan_umum")], replies=["Ejection fraction adalah persen darah yang dipompa ..."])
+    answer = Chat.answer(Chat(llm).send("Apa arti ejection fraction?"))
+    assert answer.startswith("Ejection fraction adalah persen darah")
     assert "Random Forest" in answer
     assert DISCLAIMER in answer
 
@@ -336,7 +352,7 @@ def test_pertanyaan_umum_tidak_menghapus_data_yang_sudah_dikumpulkan():
 # ---------- mode halaman web (include_notices=False) ----------
 
 @pytest.mark.parametrize("text, expected", [
-    ("Apa itu gagal jantung?", False),
+    ("Apa arti ejection fraction?", False),
     ("Halo", False),
     ("Data apa saja yang dibutuhkan?", True),
     ("Kamu bisa apa?", True),
@@ -347,9 +363,9 @@ def test_deteksi_pertanyaan_kemampuan(text, expected):
 
 
 def test_web_jawaban_umum_tanpa_penafian_dan_kemampuan():
-    llm = FakeLLM([extraction("pertanyaan_umum")], replies=["Gagal jantung adalah kondisi ..."])
-    answer = Chat.answer(Chat(llm, include_notices=False).send("Apa itu gagal jantung?"))
-    assert answer == "Gagal jantung adalah kondisi ..."
+    llm = FakeLLM([extraction("pertanyaan_umum")], replies=["Ejection fraction adalah persen darah yang dipompa ..."])
+    answer = Chat.answer(Chat(llm, include_notices=False).send("Apa arti ejection fraction?"))
+    assert answer == "Ejection fraction adalah persen darah yang dipompa ..."
 
 
 def test_web_kemampuan_hanya_jika_ditanya():
@@ -395,6 +411,69 @@ def test_web_review_tanpa_penafian_tetap_menyimpan_data():
     assert DISCLAIMER not in answer
     assert "bukan alat diagnosis" in state["report"]  # penafian tetap di laporan lengkap
     assert state["collected_input"] == invalid
+
+
+# ---------- batas cakupan ----------
+
+@pytest.mark.parametrize("question", ["Siapa presiden Indonesia", "Makan apa hari ini"])
+def test_di_luar_cakupan_ke_out_of_scope_dengan_teks_tetap(question):
+    llm = FakeLLM([extraction("pertanyaan_umum", "di_luar_cakupan")])
+    chat = Chat(llm, FakeSupermen(), include_notices=False)
+    state = chat.send(question)
+    assert chat.path == ["chat_intake", "out_of_scope"]
+    assert Chat.answer(state) == OUT_OF_SCOPE_MESSAGE
+    assert llm.reply_inputs == []  # tidak ada panggilan LLM untuk menjawab
+
+
+def test_out_of_scope_di_cli_tetap_dengan_penafian():
+    llm = FakeLLM([extraction("pertanyaan_umum", "di_luar_cakupan")])
+    answer = Chat.answer(Chat(llm, FakeSupermen()).send("Siapa presiden Indonesia"))
+    assert answer == OUT_OF_SCOPE_MESSAGE + "\n\n" + DISCLAIMER
+
+
+@pytest.mark.parametrize("question", ["Apa arti ejection fraction", "Apa beda kategori HIGH dan UNCERTAIN"])
+def test_tentang_sistem_ke_general_answer_dengan_fakta_supermen(question):
+    llm = FakeLLM([extraction("pertanyaan_umum", "tentang_sistem")], replies=["Penjelasan dari fakta."])
+    chat = Chat(llm, FakeSupermen(), include_notices=False)
+    answer = Chat.answer(chat.send(question))
+    assert chat.path == ["chat_intake", "general_answer"]
+    assert answer.startswith("Penjelasan dari fakta.")
+    system_prompt = llm.reply_inputs[0][0].content
+    assert SYSTEM_FACTS in system_prompt
+    assert "HANYA berdasarkan FAKTA SUPERMEN" in system_prompt
+    assert "30%" in SYSTEM_FACTS and "60%" in SYSTEM_FACTS and "UCI" in SYSTEM_FACTS
+
+
+def test_topik_kosong_dianggap_di_luar_cakupan():
+    """Jika ragu (LLM tidak mengisi topik), pilih di luar cakupan."""
+    unsure = PatientExtraction(
+        jenis_pesan="pertanyaan_umum", topik_pertanyaan=None, **{name: None for name in FEATURES}
+    )
+    chat = Chat(FakeLLM([unsure]), FakeSupermen())
+    chat.send("hmm")
+    assert chat.path == ["chat_intake", "out_of_scope"]
+
+
+def test_label_data_pasien_tanpa_nilai_ditolak():
+    """LLM keliru melabeli "Makan apa hari ini" sebagai data_pasien tanpa nilai apa pun."""
+    chat = Chat(FakeLLM([extraction("data_pasien", topic="di_luar_cakupan")]), FakeSupermen())
+    chat.send("Makan apa hari ini")
+    assert chat.path == ["chat_intake", "out_of_scope"]
+
+
+def test_pesan_tanpa_nilai_saat_menunggu_imputasi_tetap_diproses():
+    """Setelah ditanya 1-2 atribut, pesan tanpa nilai berarti 'silakan imputasi'."""
+    supermen = FakeSupermen()
+    chat = Chat(FakeLLM([extraction(**P001_PART1), extraction("data_pasien")]), supermen)
+    chat.send("Pasien laki-laki 65 tahun ...")
+    chat.send("Tidak ada datanya")
+    assert chat.path == ["chat_intake", "run_supermen", "chat_response"]
+
+
+def test_nama_superman_dari_llm_diperbaiki():
+    llm = FakeLLM([extraction("pertanyaan_umum")], replies=["Superman menghitung risiko simulasi."])
+    answer = Chat.answer(Chat(llm, FakeSupermen(), include_notices=False).send("Supermen itu apa?"))
+    assert "Superman" not in answer and answer.startswith("Supermen menghitung")
 
 
 # ---------- konfigurasi ----------

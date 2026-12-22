@@ -7,6 +7,10 @@ showSidebarNavigation = false
 [browser]
 gatherUsageStats = false
 
+[server]
+# Menyajikan folder static/ di app/static/ (font lokal).
+enableStaticServing = true
+
 [theme]
 base = "light"
 primaryColor = "#0F6E6A"            # teal medis, cukup gelap untuk teks putih
@@ -18,8 +22,9 @@ borderColor = "#E3DFD5"
 redColor = "#C5352B"
 greenColor = "#2E7D4F"
 yellowColor = "#B7860B"
-font = "'Plus Jakarta Sans':https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
-codeFont = "'JetBrains Mono':https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&display=swap"
+# Font disimpan lokal di static/fonts (lisensi OFL): tanpa request ke internet saat demo.
+font = "'Plus Jakarta Sans', sans-serif"
+codeFont = "'JetBrains Mono', monospace"
 codeFontSize = "0.8rem"
 baseFontSize = 15
 baseRadius = "10px"
@@ -31,3 +36,34 @@ showSidebarBorder = true
 [theme.sidebar]
 backgroundColor = "#F4F2EC"
 secondaryBackgroundColor = "#FBFAF7"
+
+# ---------- font lokal (static/fonts, lisensi OFL di folder yang sama) ----------
+[[theme.fontFaces]]
+family = "Plus Jakarta Sans"
+url = "app/static/fonts/plus-jakarta-sans-latin-400-normal.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "Plus Jakarta Sans"
+url = "app/static/fonts/plus-jakarta-sans-latin-500-normal.woff2"
+weight = 500
+
+[[theme.fontFaces]]
+family = "Plus Jakarta Sans"
+url = "app/static/fonts/plus-jakarta-sans-latin-600-normal.woff2"
+weight = 600
+
+[[theme.fontFaces]]
+family = "Plus Jakarta Sans"
+url = "app/static/fonts/plus-jakarta-sans-latin-700-normal.woff2"
+weight = 700
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/fonts/jetbrains-mono-latin-400-normal.woff2"
+weight = 400
+
+[[theme.fontFaces]]
+family = "JetBrains Mono"
+url = "app/static/fonts/jetbrains-mono-latin-500-normal.woff2"
+weight = 500

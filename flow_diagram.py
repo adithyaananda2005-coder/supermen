@@ -27,6 +27,7 @@ class Role:
 
 ROLES = {
     "percakapan": Role("Agen Percakapan", "LLM Groq", "#E3F1EF", "#0F6E6A", "#12333A"),
+    "penjaga": Role("Agen Penjaga Cakupan", "tanpa LLM", "#ECEEEF", "#5F6B73", "#2B3439"),
     "validasi": Role("Agen Validasi", "aturan + imputasi", "#E8EEF5", "#3D6890", "#1C3247"),
     "prediksi": Role("Agen Prediksi", "Random Forest", "#0F6E6A", "#0A4744", "#FFFFFF"),
     "keputusan": Role("Agen Keputusan", "ambang + rekomendasi", "#FBF1D6", "#9A6B00", "#3D2C00"),
@@ -38,12 +39,17 @@ NODE_INFO: dict[str, dict] = {
     # Lapis 1: supermen_chat (Adithya)
     "chat_intake": dict(
         role="percakapan", layer=CHAT,
-        task="Membaca pesan bahasa awam dan mengekstrak atribut pasien dengan LLM (structured output).",
-        reads=["messages", "collected_input"], writes=["message_kind", "collected_input"]),
+        task="Membaca pesan, menentukan jenis dan topiknya, serta mengekstrak atribut pasien dengan LLM (structured output).",
+        reads=["messages", "collected_input", "missing_asked"],
+        writes=["message_kind", "question_topic", "collected_input"]),
     "general_answer": dict(
         role="percakapan", layer=CHAT,
-        task="Menjawab pertanyaan umum dengan LLM tanpa memberi diagnosis.",
+        task="Menjawab pertanyaan tentang Supermen dengan LLM, hanya dari fakta sistem.",
         reads=["messages", "collected_input"], writes=["messages"]),
+    "out_of_scope": dict(
+        role="penjaga", layer=CHAT,
+        task="Menolak pertanyaan di luar cakupan (pengetahuan umum, diet, obat) dengan teks tetap, tanpa LLM.",
+        reads=["message_kind", "question_topic"], writes=["messages"]),
     "ask_missing": dict(
         role="percakapan", layer=CHAT,
         task="Menanyakan atribut yang belum ada; sisa 1-2 atribut boleh diimputasi.",
@@ -92,7 +98,8 @@ NODE_INFO: dict[str, dict] = {
 
 # Keterangan edge bersyarat (sumber, tujuan) -> label.
 EDGE_LABELS = {
-    ("chat_intake", "general_answer"): "pertanyaan umum",
+    ("chat_intake", "general_answer"): "tentang sistem",
+    ("chat_intake", "out_of_scope"): "di luar cakupan",
     ("chat_intake", "ask_missing"): "data kurang",
     ("chat_intake", SUBGRAPH_NODE): "data cukup",
     ("intake", "cleaning"): "valid",

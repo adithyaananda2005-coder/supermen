@@ -1,11 +1,15 @@
 """Chatbot Supermen: agen percakapan di depan graph "supermen" (6 node).
 
 Alur graph "supermen_chat":
-    chat_intake -> general_answer                      (pertanyaan umum)
+    chat_intake -> general_answer                      (pertanyaan tentang Supermen)
+    chat_intake -> out_of_scope                        (di luar cakupan, tanpa LLM)
     chat_intake -> ask_missing                         (data belum cukup)
     chat_intake -> run_supermen -> chat_response       (data cukup)
 
 Aturan:
+- Chatbot hanya melayani prioritas risiko pasien gagal jantung. Pesan yang bukan
+  data pasien dibagi "tentang_sistem" (dijawab dari fakta Supermen saja) dan
+  "di_luar_cakupan" (ditolak dengan teks tetap). Jika ragu: di_luar_cakupan.
 - Lebih dari MAX_MISSING atribut kosong selalu ditanyakan. Sisa 1..MAX_MISSING
   ditanyakan sekali; pesan berikutnya diproses dan sisanya diimputasi (Niken).
 - Hasil LOW/UNCERTAIN/HIGH mengosongkan collected_input (pasien berikutnya).
@@ -70,6 +74,15 @@ FRIENDLY_NAMES: dict[str, str] = {
 }
 
 MessageKind = Literal["data_pasien", "pertanyaan_umum"]
+QuestionTopic = Literal["tentang_sistem", "di_luar_cakupan"]
+
+# Balasan tetap untuk pertanyaan di luar cakupan (node out_of_scope, tanpa LLM).
+OUT_OF_SCOPE_MESSAGE = (
+    "Maaf, Supermen hanya membantu memperkirakan prioritas risiko pasien gagal "
+    "jantung dari 11 data klinis. Untuk pertanyaan lain, termasuk saran kesehatan "
+    "atau makanan, silakan tanyakan ke sumber lain atau tenaga kesehatan. Klik "
+    "'Cek risiko pasien' untuk mulai."
+)
 
 
 class PatientExtraction(BaseModel):
@@ -85,6 +98,13 @@ class PatientExtraction(BaseModel):
         description="data_pasien jika pesan berisi nilai/data pasien atau menjawab "
         "pertanyaan tentang data pasien; pertanyaan_umum jika berupa pertanyaan, "
         "sapaan, atau obrolan tanpa data pasien."
+    )
+    topik_pertanyaan: QuestionTopic | None = Field(
+        description="Hanya untuk pertanyaan_umum (null jika data_pasien). tentang_sistem: "
+        "cara memakai Supermen, arti 11 atribut klinis, arti kategori LOW/UNCERTAIN/"
+        "HIGH/REVIEW, cara kerja agen, dataset, atau batasan sistem. di_luar_cakupan: "
+        "semua hal lain, termasuk pengetahuan umum, berita, politik, resep, saran "
+        "diet, diagnosis, obat, dan dosis. Jika ragu, pilih di_luar_cakupan."
     )
     age: float | None = Field(description="Umur pasien dalam tahun.")
     anaemia: Literal[0, 1] | None = Field(
@@ -138,16 +158,58 @@ Aturan:
 - Jika pesan asisten sebelumnya menanyakan sesuatu dan pengguna menjawab singkat
   (misalnya "tidak"), pakai konteks itu untuk menentukan atributnya.
 - jenis_pesan = data_pasien jika pesan berisi data pasien; pertanyaan_umum jika
-  pesan berupa pertanyaan atau sapaan tanpa data pasien."""
+  pesan berupa pertanyaan atau sapaan tanpa data pasien.
+- topik_pertanyaan (hanya untuk pertanyaan_umum; null untuk data_pasien):
+  tentang_sistem jika pesan menanyakan Supermen itu sendiri: cara memakainya, arti
+  salah satu dari 11 atribut klinis (misalnya ejection fraction, CPK, kreatinin),
+  arti kategori LOW/UNCERTAIN/HIGH/REVIEW, cara kerja agen, dataset, atau batasan
+  sistem. di_luar_cakupan untuk semua hal lain: pengetahuan umum, berita, politik,
+  tokoh, resep, makanan, saran diet atau gaya hidup, diagnosis, obat, dosis, dan
+  obrolan bebas. Jika ragu, pilih di_luar_cakupan."""
 
-GENERAL_PROMPT = """Kamu adalah chatbot Supermen, prototype simulasi akademik
-prioritisasi risiko pasien gagal jantung. Jawab dalam bahasa Indonesia, singkat
-(paling banyak 4 kalimat), dan sopan. Boleh menjelaskan pengertian umum.
-Jangan memberi diagnosis, nama atau dosis obat, maupun saran medis spesifik;
-arahkan ke tenaga kesehatan bila perlu. Jangan menulis penafian; sistem akan
-menambahkannya sendiri."""
+# Satu-satunya sumber fakta untuk general_answer.
+SYSTEM_FACTS = """FAKTA SUPERMEN (satu-satunya sumber jawaban):
+- Nama sistem: Supermen (ditulis Supermen, bukan Superman). Prototype simulasi
+  akademik prioritisasi risiko pasien gagal jantung; bukan alat diagnosis.
+- Cara pakai: kirim 11 data klinis pasien dengan bahasa sehari-hari. Data yang
+  kurang ditanyakan; jika tinggal 1-2 atribut, sisanya boleh diimputasi dengan
+  nilai tengah data latih.
+- 11 atribut:
+  umur (tahun); jenis kelamin; anemia (ya/tidak, kadar hemoglobin rendah);
+  diabetes (ya/tidak); hipertensi atau tekanan darah tinggi (ya/tidak);
+  merokok (ya/tidak); fraksi ejeksi atau ejection fraction (persen darah yang
+  dipompa keluar bilik kiri jantung setiap denyut); CPK atau creatine
+  phosphokinase (kadar enzim CPK dalam darah, mcg/L); trombosit (jumlah keping
+  darah per mL); kreatinin serum (kadar kreatinin dalam darah, mg/dL);
+  natrium serum (kadar natrium dalam darah, mEq/L).
+- Rentang yang diterima: umur 18-110, fraksi ejeksi 10-80, kreatinin 0,3-10,
+  natrium 100-160. Nilai di luar rentang membuat data tidak valid.
+- Kategori: model Random Forest menghitung probabilitas. Di bawah 30% = LOW
+  (risiko rendah); di atas 60% = HIGH (risiko tinggi, prioritaskan peninjauan);
+  30% sampai 60% = UNCERTAIN (belum pasti, perlu peninjauan tenaga kesehatan);
+  REVIEW = data tidak valid sehingga prediksi tidak dijalankan sampai diperbaiki.
+- Alur agen (LangGraph): chat_intake membaca pesan; general_answer menjawab
+  pertanyaan tentang sistem; out_of_scope menolak pertanyaan di luar cakupan;
+  ask_missing menanyakan data kurang; run_supermen menjalankan enam agen intake
+  (validasi), cleaning (imputasi), classification (Random Forest), triage
+  (ambang 30% dan 60%), recommendation, dan report; chat_response menyusun balasan.
+- Dataset: Heart Failure Clinical Records dari UCI Machine Learning Repository,
+  299 pasien.
+- Batasan: hasil adalah simulasi, bukan diagnosis, tidak memberi saran
+  pengobatan, obat, dosis, atau diet."""
 
-RESPONSE_PROMPT = """Kamu adalah chatbot Supermen, prototype simulasi akademik.
+GENERAL_PROMPT = f"""Kamu adalah chatbot Supermen. Jawab pertanyaan tentang sistem
+Supermen dalam bahasa Indonesia, singkat (paling banyak 4 kalimat), dan sopan.
+Jawab HANYA berdasarkan FAKTA SUPERMEN di bawah. Jangan menambah fakta lain,
+jangan memberi diagnosis, saran medis, obat, dosis, atau diet. Jika jawabannya
+tidak ada di fakta, katakan bahwa Supermen hanya bisa menjelaskan cara kerja dan
+istilah sistem ini. Tulis nama sistem sebagai "Supermen". Jangan menulis
+penafian; sistem akan menambahkannya sendiri.
+
+{SYSTEM_FACTS}"""
+
+RESPONSE_PROMPT = """Kamu adalah chatbot Supermen (tulis "Supermen", bukan "Superman"),
+prototype simulasi akademik.
 Tulis 2-3 kalimat ramah dalam bahasa Indonesia yang menjelaskan arti kategori
 hasil simulasi dan tindak lanjut umum sesuai rekomendasi yang diberikan.
 DILARANG menulis angka, persentase, atau probabilitas apa pun; sistem akan
@@ -160,6 +222,7 @@ class ChatState(TypedDict, total=False):
     messages: Annotated[list[AnyMessage], add_messages]
     collected_input: dict[str, Any]
     message_kind: MessageKind
+    question_topic: QuestionTopic | None
     missing_asked: bool
     patient_count: int
     # Hasil sub-graph "supermen".
@@ -212,15 +275,42 @@ def merge_extraction(collected: dict[str, Any] | None, extraction: PatientExtrac
     return merged
 
 
-def route_after_chat_intake(state: ChatState) -> Literal["general_answer", "ask_missing", "run_supermen"]:
-    """Pertanyaan umum dijawab langsung; data kurang ditanyakan; data cukup diproses.
+def awaiting_imputation(state: ChatState) -> bool:
+    """Sisa 1..MAX_MISSING atribut sudah ditanyakan: pesan tanpa nilai berarti imputasi."""
+    missing = missing_fields(state.get("collected_input"))
+    return bool(state.get("missing_asked")) and 0 < len(missing) <= MAX_MISSING
+
+
+def classify_message(state: ChatState, extraction: "PatientExtraction") -> tuple[str, str | None]:
+    """Tentukan jenis pesan dan topiknya. Jika ragu: di luar cakupan.
+
+    Pesan berlabel data_pasien tanpa satu pun nilai atribut diperlakukan sebagai
+    pertanyaan, kecuali chatbot sedang menunggu jawaban untuk imputasi.
+    """
+    kind = extraction.jenis_pesan
+    topic = extraction.topik_pertanyaan
+    has_values = any(getattr(extraction, name) is not None for name in FEATURES)
+    if kind == "data_pasien" and not has_values and not awaiting_imputation(state):
+        kind = "pertanyaan_umum"
+    if kind == "data_pasien":
+        return kind, None
+    return kind, ("tentang_sistem" if topic == "tentang_sistem" else "di_luar_cakupan")
+
+
+def route_after_chat_intake(
+    state: ChatState,
+) -> Literal["general_answer", "out_of_scope", "ask_missing", "run_supermen"]:
+    """Pertanyaan tentang sistem dijawab; di luar cakupan ditolak; data kurang
+    ditanyakan; data cukup diproses.
 
     Lebih dari MAX_MISSING atribut kosong selalu ditanyakan. Jika masih ada 1..MAX_MISSING
     atribut kosong, chatbot bertanya sekali; pada pesan berikutnya sisa atribut
     diimputasi oleh node cleaning milik Niken.
     """
     if state.get("message_kind") == "pertanyaan_umum":
-        return "general_answer"
+        if state.get("question_topic") == "tentang_sistem":
+            return "general_answer"
+        return "out_of_scope"
     missing = missing_fields(state.get("collected_input"))
     if len(missing) > MAX_MISSING:
         return "ask_missing"
@@ -262,9 +352,17 @@ def _last_message_text(messages: list[AnyMessage], cls: type) -> str:
 _DIGIT = re.compile(r"\d")
 
 
+_WRONG_NAME = re.compile(r"\bsuperman\b", re.IGNORECASE)
+
+
+def fix_name(text: str) -> str:
+    """Nama sistem selalu "Supermen", juga jika LLM menulis "Superman"."""
+    return _WRONG_NAME.sub("Supermen", text or "")
+
+
 def _safe_paragraph(text: str, fallback: str) -> str:
     """Kalimat LLM yang memuat angka dibuang, agar angka hanya berasal dari kode."""
-    text = (text or "").strip()
+    text = fix_name(text).strip()
     if not text or _DIGIT.search(text):
         return fallback
     return text
@@ -351,8 +449,10 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
         extraction: PatientExtraction = _call_llm(
             lambda: extractor.invoke([SystemMessage(EXTRACTION_PROMPT), HumanMessage(prompt)])
         )
+        kind, topic = classify_message(state, extraction)
         return {
-            "message_kind": extraction.jenis_pesan,
+            "message_kind": kind,
+            "question_topic": topic,
             "collected_input": merge_extraction(state.get("collected_input"), extraction),
         }
 
@@ -361,7 +461,7 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
         reply = _call_llm(
             lambda: get_llm().invoke([SystemMessage(GENERAL_PROMPT), HumanMessage(user_text)])
         )
-        parts = [(reply.text or "").strip()]
+        parts = [fix_name(reply.text).strip()]
         if include_notices or asks_capabilities(user_text):
             parts.append(CAPABILITIES)
         collected = state.get("collected_input") or {}
@@ -373,6 +473,13 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
         if include_notices:
             parts.append(DISCLAIMER)
         return {"messages": [AIMessage("\n\n".join(p for p in parts if p))]}
+
+    def out_of_scope(state: ChatState) -> ChatState:
+        # Tanpa LLM: balasan tetap dari kode, sehingga tidak bisa mengarang jawaban.
+        parts = [OUT_OF_SCOPE_MESSAGE]
+        if include_notices:
+            parts.append(DISCLAIMER)
+        return {"messages": [AIMessage("\n\n".join(parts))]}
 
     def ask_missing(state: ChatState) -> ChatState:
         collected = state.get("collected_input") or {}
@@ -478,6 +585,7 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
     builder = StateGraph(ChatState)
     builder.add_node("chat_intake", chat_intake)
     builder.add_node("general_answer", general_answer)
+    builder.add_node("out_of_scope", out_of_scope)
     builder.add_node("ask_missing", ask_missing)
     builder.add_node("run_supermen", run_supermen)
     builder.add_node("chat_response", chat_response)
@@ -486,10 +594,16 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
     builder.add_conditional_edges(
         "chat_intake",
         route_after_chat_intake,
-        {"general_answer": "general_answer", "ask_missing": "ask_missing", "run_supermen": "run_supermen"},
+        {
+            "general_answer": "general_answer",
+            "out_of_scope": "out_of_scope",
+            "ask_missing": "ask_missing",
+            "run_supermen": "run_supermen",
+        },
     )
     builder.add_edge("run_supermen", "chat_response")
     builder.add_edge("general_answer", END)
+    builder.add_edge("out_of_scope", END)
     builder.add_edge("ask_missing", END)
     builder.add_edge("chat_response", END)
     return builder.compile(checkpointer=checkpointer)
