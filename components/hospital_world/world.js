@@ -10,6 +10,12 @@ const SKIN = ["#F1C9A5", "#D9A57A", "#C28B62", "#8D5A3B"];
 const HAIR = ["#2B2522", "#5A3A26", "#1E1B1A", "#7A5A3A", "#9C958C"];
 const WALL = "#55626A";
 const GREY = "#A3ABB0";
+// Rumah sakit hidup: jam populasi disimpan per sesi tab (sessionStorage), sehingga
+// rerun Streamlit atau pemasangan ulang komponen tidak memulai populasi dari awal.
+const LIVE_STORE = "supermen-rs-hidup:";
+const FOCUS_HOLD = 5;   // detik sorotan tetap setelah pasien chat selesai
+const POP_SLOW = 0.35;  // populasi melambat selama pasien chat diputar (bawaan)
+const AUTO_READ = 2.5;  // demo otomatis: jeda baca setelah animasi pasien chat, lalu aba-aba "done"
 const REPLY = {
   request: "Diterima, saya kerjakan.",
   feedback: "Masukan diterima.",
@@ -440,21 +446,60 @@ function buildWorld(root, data) {
     roomEls[room.node] = { g, staff, counter, counterText, room };
   });
   // Pengguna (orang yang mengetik di chat) berdiri di depan meja informasi lobi.
-  if (data.mode === "single") {
+  if (data.mode === "single" || data.mode === "live") {
     const lobby = roomsById.entry;
     const user = staffSprite(roomLayer, lobby.user.x, lobby.user.y - 2, "#5D7D9A", "user", 7, true);
     user.classList.add("user");
     txt(roomLayer, lobby.user.x, lobby.user.y + 14, "Pengguna", { class: "hw-small", "text-anchor": "middle", "font-weight": "700" });
   }
 
+  const base = { root, svg, roomsById, roomEls, exit, W, H };
+  if (data.mode === "live") {
+    // Populasi di bawah, tirai sorotan di tengah, pasien chat dan pesannya di atas.
+    const popLayer = el("g", { class: "pop-layer" }, svg);
+    const spot = spotlight(svg, W, H);
+    const focusLayers = {
+      trails: el("g", {}, svg), people: el("g", {}, svg), mail: el("g", {}, svg), bubbles: el("g", {}, svg),
+    };
+    const popData = { ...data, ...data.population, mode: "population" };
+    const empty = { patient: null, events: [], path: [], final_walk: null, loops: [], total: 0, start_at: 0 };
+    const focusData = { ...data, ...empty, ...(data.focus || {}), mode: "single" };
+    const pop = populationMode({ ...base, data: popData, layers: { people: popLayer } }, { live: true });
+    const focus = singleMode({ ...base, data: focusData, layers: focusLayers }, { overlay: true });
+    return { live: true, pop, focus, spot };
+  }
   const layers = {
     trails: el("g", {}, svg),
-    people: el("g", {}, svg),
+    people: el("g", { class: "people-layer" }, svg),
     mail: el("g", {}, svg),
     bubbles: el("g", {}, svg),
   };
-  const ctx = { root, svg, data, roomsById, roomEls, layers, exit, W, H };
+  const ctx = { ...base, data, layers };
   return data.mode === "population" ? populationMode(ctx) : singleMode(ctx);
+}
+
+// Tirai tipis di atas keramaian dengan lubang lembut di sekitar pasien chat.
+function spotlight(svg, W, H) {
+  const defs = svg.querySelector("defs");
+  const grad = el("radialGradient", { id: "hw-spot-grad" }, defs);
+  el("stop", { offset: "0%", "stop-color": "#000" }, grad);
+  el("stop", { offset: "62%", "stop-color": "#000" }, grad);
+  el("stop", { offset: "100%", "stop-color": "#FFF" }, grad);
+  const mask = el("mask", { id: "hw-spot-mask", maskUnits: "userSpaceOnUse", x: 0, y: 0, width: W, height: H }, defs);
+  el("rect", { x: 0, y: 0, width: W, height: H, fill: "#FFF" }, mask);
+  const hole = el("circle", { r: 92, fill: "url(#hw-spot-grad)" }, mask);
+  const veil = el("rect", { class: "hw-veil", x: 0, y: 0, width: W, height: H, mask: "url(#hw-spot-mask)" }, svg);
+  let shown = null;
+  return {
+    show(x, y) {
+      hole.setAttribute("cx", x.toFixed(1));
+      hole.setAttribute("cy", (y - 14).toFixed(1));
+      if (shown !== true) { veil.classList.add("on"); shown = true; }
+    },
+    hide() {
+      if (shown !== false) { veil.classList.remove("on"); shown = false; }
+    },
+  };
 }
 
 function patientUse(parent, color) {
@@ -531,8 +576,9 @@ function loopIconSvg() {
 
 // ---------- mode satu pasien: percakapan yang bergerak ----------
 
-function singleMode(ctx) {
+function singleMode(ctx, opts = {}) {
   const { root, data, roomsById, roomEls, layers, exit, W } = ctx;
+  const overlay = Boolean(opts.overlay);
   const events = data.events;
   const placeName = (room) => (room === "exit" ? "Pintu Keluar" : roomsById[room].label);
   const CHAT = {
@@ -575,8 +621,11 @@ function singleMode(ctx) {
   const allWalks = finalWalk ? [...walks, finalWalk] : walks;
   const hasPatient = Boolean(data.patient) && allWalks.length > 0;
   const ring = el("ellipse", { rx: 13, ry: 4.5, fill: "none", "stroke-width": 3, visibility: "hidden" }, layers.people);
+  // Pasien chat di rumah sakit hidup: lingkaran sorot biru berdenyut di kakinya.
+  const halo = overlay ? el("ellipse", { class: "focus-halo", rx: 17, ry: 6, visibility: "hidden" }, layers.people) : null;
   const patient = patientUse(layers.people, GREY);
-  const idTag = el("g", { class: "patient-id" }, layers.people);
+  if (overlay) patient.g.classList.add("focus-patient");
+  const idTag = el("g", { class: overlay ? "patient-id focus" : "patient-id" }, layers.people);
   const idText = data.patient ? String(data.patient.id) : "";
   const idWidth = Math.max(36, idText.length * 6.2 + 12);
   el("rect", { x: -idWidth / 2, y: 3, width: idWidth, height: 13, rx: 6.5, fill: "#FFFFFF", stroke: "#2F6DB5", "stroke-width": 1 }, idTag);
@@ -597,7 +646,9 @@ function singleMode(ctx) {
   log.replaceChildren();
   const api = {};
   if (!events.length) {
-    const li = html("li", "hw-empty", log, "Belum ada pesan. Kirim data pasien atau pertanyaan di kolom chat; perjalanan pesannya diputar di peta ini.");
+    const li = html("li", "hw-empty", log, overlay
+      ? "Rumah sakit sedang melayani pasien data uji. Kirim data pasien atau pertanyaan di kolom chat: pasien Anda masuk ke keramaian ini dan disorot."
+      : "Belum ada pesan. Kirim data pasien atau pertanyaan di kolom chat; perjalanan pesannya diputar di peta ini.");
     li.setAttribute("role", "note");
   }
   const items = events.map((e, index) => {
@@ -643,13 +694,23 @@ function singleMode(ctx) {
     const holdLast = data.layout === "compact" && k === events.length - 1;
     const inStep = Boolean(e) && (t < e.t.end || holdLast);
 
-    // (a) ruangan pengirim menyala, petugas bekerja; (d) ruangan penerima menyala
-    for (const [node, r] of Object.entries(roomEls)) {
-      const active = inStep && t >= e.t.arrive && e.room === node;
-      const receiving = inStep && t >= e.t.receive && e.message.receiver_room === node && node !== e.room;
-      r.g.classList.toggle("active", active);
-      r.g.classList.toggle("receiving", receiving);
-      r.staff.classList.toggle("working", inStep && e.room === node && t >= e.t.arrive && t < e.t.receive);
+    // (a) ruangan pengirim menyala, petugas bekerja; (d) ruangan penerima menyala.
+    // Sebagai sorotan, hanya menambah nyala di atas keadaan populasi (yang digambar lebih dulu).
+    if (!overlay || inStep) {
+      for (const [node, r] of Object.entries(roomEls)) {
+        const active = inStep && t >= e.t.arrive && e.room === node;
+        const receiving = inStep && t >= e.t.receive && e.message.receiver_room === node && node !== e.room;
+        const working = inStep && e.room === node && t >= e.t.arrive && t < e.t.receive;
+        if (overlay) {
+          if (active) r.g.classList.add("active");
+          if (receiving) r.g.classList.add("receiving");
+          if (working) r.staff.classList.add("working");
+          continue;
+        }
+        r.g.classList.toggle("active", active);
+        r.g.classList.toggle("receiving", receiving);
+        r.staff.classList.toggle("working", working);
+      }
     }
 
     // pasien berjalan lewat koridor (atau berdiri di ruangan terakhir)
@@ -681,6 +742,12 @@ function singleMode(ctx) {
     for (const ev of events) if (t >= ev.t.send && ev.category) category = ev.category;
     placePerson(patient, x, y, dx, frame, category ? catColor(category) : GREY);
     idTag.setAttribute("transform", `translate(${x.toFixed(1)} ${y.toFixed(1)})`);
+    if (halo) {
+      halo.setAttribute("cx", x.toFixed(1));
+      halo.setAttribute("cy", y.toFixed(1));
+      halo.setAttribute("visibility", visible ? "visible" : "hidden");
+    }
+    api.pos = { x, y, visible };
 
     const done = [];
     for (const w of allWalks) {
@@ -803,7 +870,8 @@ function singleMode(ctx) {
     else if (e && t >= data.total - 0.01) status = `${events.length} pesan · menunggu pesan berikutnya`;
     else if (e) status = `Pesan ${k + 1}/${events.length} · ${who(e.node, e.room)} (${e.node})`;
     else status = hasPatient ? `Pasien ${data.patient.id} masuk lobi · ${events.length} pesan` : `${events.length} pesan`;
-    if (status !== lastStatus) {
+    api.statusText = status;
+    if (!overlay && status !== lastStatus) {
       root.querySelector(".hw-status").textContent = status;
       lastStatus = status;
     }
@@ -829,8 +897,9 @@ function singleMode(ctx) {
 
 // ---------- mode populasi: antrean rapi di lobi dan ruangan ----------
 
-function populationMode(ctx) {
+function populationMode(ctx, opts = {}) {
   const { root, data, roomsById, roomEls, layers, exit } = ctx;
+  const live = Boolean(opts.live);
   const routes = Object.fromEntries(Object.entries(data.routes).map(([k, pts]) => [k, polyInfo(pts)]));
   const catColor = (c) => data.colors.category[String(c)] || GREY;
   const lobby = roomsById.entry;
@@ -844,10 +913,14 @@ function populationMode(ctx) {
     queueMore[room.node] = txt(layers.people, room.x + 16 + 6 * 21 - 12, room.y + room.h - 42, "", { class: "hw-small", "font-weight": "700" });
   }
 
-  root.querySelector(".hw-side-title").textContent = "Ringkasan populasi";
-  root.querySelector(".hw-log").hidden = true;
   const summary = root.querySelector(".hw-summary");
-  summary.hidden = false;
+  const strip = root.querySelector(".hw-live");
+  if (!live) {
+    root.querySelector(".hw-side-title").textContent = "Ringkasan populasi";
+    root.querySelector(".hw-log").hidden = true;
+    summary.hidden = false;
+  }
+  const api = {};
   let lastSummary = "";
   let lastStatus = "";
 
@@ -855,7 +928,67 @@ function populationMode(ctx) {
   const queueSlot = (room, i) => [room.x + 16 + i * 21, room.y + room.h - 6];
   const exitSlot = (rank) => [exit.x + 290 + (rank % 30) * 20, exit.y + 36 + Math.floor(rank / 30) * 32];
 
-  function render(t) {
+  // Strip live di bawah denah: terisi bertahap ketika pasien tiba di pintu keluar.
+  const stripCells = {};
+  if (live) {
+    strip.replaceChildren();
+    const cell = (key, label, cls) => {
+      const box = html("div", "hw-cell" + (cls ? " " + cls : ""), strip);
+      html("span", "hw-cell-label", box, label);
+      stripCells[key] = html("b", "hw-cell-value", box, "-");
+      return box;
+    };
+    cell("done", "Selesai");
+    cell("loop", "Masuk loop");
+    cell("cat", "Kategori", "wide");
+    stripCells.cat.replaceChildren();
+    for (const c of ["LOW", "UNCERTAIN", "HIGH", "REVIEW"]) {
+      const chip = html("span", "hw-cat", stripCells.cat);
+      chip.title = c;
+      html("i", "", chip).style.background = catColor(c);
+      stripCells["cat_" + c] = html("span", "", chip, "0");
+    }
+    const conf = cell("conf", "Keyakinan");
+    conf.title = "TINGGI / SEDANG / RENDAH";
+    const acc = cell("acc", "Akurasi");
+    acc.title = "Akurasi berjalan terhadap DEATH_EVENT asli (ambang 0.5)";
+  }
+  let opts2 = {};
+  let lastStrip = "";
+  function renderStrip(finished, info) {
+    const n = finished.length;
+    const cats = { LOW: 0, UNCERTAIN: 0, HIGH: 0, REVIEW: 0 };
+    const conf = { TINGGI: 0, SEDANG: 0, RENDAH: 0 };
+    let looped = 0;
+    let scored = 0;
+    let correct = 0;
+    for (const p of finished) {
+      cats[String(p.category)] = (cats[String(p.category)] || 0) + 1;
+      if (p.confidence) conf[p.confidence] = (conf[p.confidence] || 0) + 1;
+      if (p.looped) looped++;
+      if (p.correct !== null && p.correct !== undefined) {
+        scored++;
+        if (p.correct) correct++;
+      }
+    }
+    const sig = `${n}|${info.cycle || 1}`;
+    if (sig === lastStrip) return;
+    lastStrip = sig;
+    stripCells.done.textContent = `${n}/${people.length}`;
+    stripCells.loop.textContent = String(looped);
+    for (const c of Object.keys(cats)) if (stripCells["cat_" + c]) stripCells["cat_" + c].textContent = String(cats[c]);
+    stripCells.conf.textContent = `${conf.TINGGI}/${conf.SEDANG}/${conf.RENDAH}`;
+    stripCells.acc.textContent = scored ? (correct / scored).toFixed(4) : "-";
+    strip.classList.toggle("done", n === people.length);
+    // Angka mentah untuk uji browser.
+    strip.dataset.finished = String(n);
+    strip.dataset.looped = String(looped);
+    strip.dataset.correct = String(correct);
+    strip.dataset.scored = String(scored);
+  }
+
+  function render(t, info) {
+    opts2 = info || {};
     const waiting = {};
     const inRoom = {};
     const served = {};
@@ -944,6 +1077,15 @@ function populationMode(ctx) {
       r.g.classList.toggle("active", busy);
       r.staff.classList.toggle("working", busy);
     }
+    api.finished = finished.length;
+    if (live) {
+      renderStrip(finished, opts2);
+      api.statusText = (finished.length === people.length
+        ? `Populasi ${people.length} pasien selesai`
+        : `Populasi ${people.length} · ${finished.length} sampai pintu keluar · ${walking} berjalan`)
+        + ` · putaran ke-${opts2.cycle || 1}`;
+      return;
+    }
     // Ringkasan di panel
     const tally = {};
     for (const p of finished) {
@@ -998,30 +1140,222 @@ function populationMode(ctx) {
   }
 
   const jump = data.service * 4;
-  return {
+  return Object.assign(api, {
     total: data.total,
     render,
     nextMark: (t) => Math.min(data.total, t + jump),
     prevMark: (t) => Math.max(0, t - jump),
     marks: [],
-  };
+  });
 }
 
 // ---------- kendali dan siklus hidup ----------
+
+function scrollChatSoon(data) {
+  if (!data.scroll_chat) return;
+  // Kolom chat Konsultasi: gulir ke balasan terbaru saat peta memutar giliran baru.
+  const scrollChat = () => {
+    const box = document.querySelector(data.scroll_chat);
+    if (box) box.scrollTop = box.scrollHeight;
+  };
+  requestAnimationFrame(scrollChat);
+  setTimeout(scrollChat, 400);
+}
+
+function loadLive(key) {
+  try {
+    return JSON.parse(window.sessionStorage.getItem(LIVE_STORE + key) || "null");
+  } catch (err) {
+    return null;
+  }
+}
+
+function saveLive(key, value) {
+  try {
+    window.sessionStorage.setItem(LIVE_STORE + key, JSON.stringify(value));
+  } catch (err) {
+    /* penyimpanan sesi tidak tersedia: populasi tetap berjalan, hanya tidak diingat */
+  }
+}
+
+// Rumah sakit hidup: satu jam populasi (berulang) + satu jam pasien chat, satu rAF.
+function mountLive(root, data, setTriggerValue) {
+  const world = buildWorld(root, data);
+  const pop = data.population;
+  // Epoch berganti saat "Simulasi otomatis" dimulai atau "Kembali ke awal": jam baru dari nol.
+  const storeKey = `${pop.key}:${data.live_epoch || 0}`;
+  const slow = typeof data.pop_slow === "number" ? data.pop_slow : POP_SLOW;
+  const auto = { wait: data.auto_wait || null, fired: null };
+  const focus = data.focus || { events: [], total: 0, start_at: 0 };
+  const hasFocus = (focus.events || []).length > 0;
+  const focusKey = focus.turn_key || "";
+  const focusEnd = (focus.total || 0) + FOCUS_HOLD;
+  const cycleLen = pop.total + pop.hold;
+  const st = { popT: 0, cycle: 1, playing: true, speed: 1, focusT: focus.start_at || 0, raf: 0, last: 0, savedAt: 0 };
+  const saved = loadLive(storeKey);
+  if (saved) {
+    st.playing = saved.playing !== false;
+    st.speed = Number(saved.speed) || 1;
+    const away = st.playing ? Math.max(0, (Date.now() - saved.wall) / 1000) * st.speed : 0;
+    st.popT = Number(saved.popT) + away;
+    st.cycle = Number(saved.cycle) || 1;
+    // Pasien chat yang sama (rerun tanpa balasan baru) melanjutkan; balasan baru diputar dari awal gilirannya.
+    if (saved.focusKey === focusKey) st.focusT = Math.min(focusEnd, Number(saved.focusT) + away);
+  }
+  const wrapCycle = () => {
+    while (st.popT >= cycleLen) { st.popT -= cycleLen; st.cycle++; }
+    if (st.popT < 0) st.popT = 0;
+  };
+  wrapCycle();
+  // Jeda dari tombol demo otomatis (Python) dibedakan dari tombol Jeda di denah.
+  let demoPaused = false;
+  if (data.paused) { st.playing = false; demoPaused = true; }
+  const save = () => saveLive(storeKey, {
+    popT: st.popT, cycle: st.cycle, playing: st.playing, speed: st.speed,
+    focusKey, focusT: st.focusT, wall: Date.now(),
+  });
+
+  const play = root.querySelector('[data-act="play"]');
+  const scrub = root.querySelector(".hw-scrub");
+  const speed = root.querySelector(".hw-speed");
+  const statusEl = root.querySelector(".hw-status");
+  speed.value = String(st.speed);
+  let lastStatus = "";
+  const focusing = () => hasFocus && st.focusT < focusEnd;
+
+  function draw() {
+    const tPop = Math.min(st.popT, pop.total);
+    const holdLeft = st.popT > pop.total ? cycleLen - st.popT : null;
+    world.pop.render(tPop, { cycle: st.cycle, holdLeft });
+    world.focus.render(Math.min(st.focusT, focus.total || 0));
+    const on = focusing();
+    root.classList.toggle("focusing", on);
+    const pos = world.focus.pos;
+    if (on && pos && pos.visible) world.spot.show(pos.x, pos.y);
+    else world.spot.hide();
+    let status = on ? world.focus.statusText : world.pop.statusText;
+    if (!on && holdLeft !== null) status = `Populasi selesai (putaran ke-${st.cycle}) · mulai ulang dalam ${Math.ceil(holdLeft)} dtk`;
+    if (!st.playing) status = "Dijeda · " + status;
+    if (status !== lastStatus) { statusEl.textContent = status; lastStatus = status; }
+    scrub.value = String(Math.round((tPop / pop.total) * 1000));
+    play.textContent = st.playing ? "Jeda" : "Lanjut";
+  }
+  function frame(now) {
+    if (!st.playing) return;
+    // Paling banyak 1 detik per frame: tab yang tersembunyi tidak melompat jauh.
+    const dt = st.last ? Math.min(1, (now - st.last) / 1000) * st.speed : 0;
+    st.last = now;
+    const on = focusing();
+    if (on) st.focusT = Math.min(focusEnd, st.focusT + dt);
+    st.popT += dt * (on ? slow : 1);
+    wrapCycle();
+    draw();
+    // Demo otomatis: beri tahu Python bahwa perjalanan pasien chat ini sudah selesai diputar.
+    if (auto.wait && auto.fired !== auto.wait && focusKey === auto.wait && st.focusT >= (focus.total || 0) + AUTO_READ) {
+      auto.fired = auto.wait;
+      if (setTriggerValue) setTriggerValue("done", auto.wait);
+    }
+    if (now - st.savedAt > 1000) { save(); st.savedAt = now; }
+    st.raf = requestAnimationFrame(frame);
+  }
+  function setPlaying(on) {
+    st.playing = on;
+    st.last = 0;
+    cancelAnimationFrame(st.raf);
+    if (on) st.raf = requestAnimationFrame(frame);
+    draw();
+    save();
+  }
+  function seekFocus(t) {
+    st.focusT = clamp(t, 0, focusEnd);
+    draw();
+    save();
+  }
+
+  play.onclick = () => setPlaying(!st.playing);
+  root.querySelector('[data-act="next"]').onclick = () => { if (hasFocus) seekFocus(world.focus.nextMark(st.focusT)); };
+  root.querySelector('[data-act="back"]').onclick = () => { if (hasFocus) seekFocus(world.focus.prevMark(st.focusT)); };
+  root.querySelector('[data-act="reset"]').onclick = () => { st.popT = 0; st.cycle = 1; st.last = 0; draw(); save(); };
+  speed.onchange = () => { st.speed = Number(speed.value) || 1; save(); };
+  scrub.oninput = () => { st.popT = (Number(scrub.value) / 1000) * pop.total; draw(); save(); };
+  world.focus.seek = seekFocus;  // klik butir percakapan -> lompat di jam pasien chat
+
+  // Kendali untuk uji browser (Playwright).
+  root.hwSeek = (t) => { st.popT = clamp(t, 0, cycleLen - 0.001); setPlaying(false); };
+  root.hwFocusSeek = (t) => { setPlaying(false); seekFocus(t); };
+  root.hwPlay = (on) => setPlaying(Boolean(on));
+  root.hwTotal = pop.total;
+  root.hwMarks = world.focus.marks;
+  root.hwState = () => ({
+    t: st.popT, popT: st.popT, cycle: st.cycle, focusT: st.focusT, playing: st.playing, speed: st.speed,
+    focusing: focusing(), finished: world.pop.finished || 0, focusTotal: focus.total || 0, hasFocus,
+  });
+
+  draw();
+  if (st.playing) setPlaying(true);
+  const cleanup = () => {
+    // Simpan dulu (termasuk "sedang berjalan"), baru hentikan frame: rerun Streamlit
+    // memasang ulang dan melanjutkan dari titik yang sama.
+    save();
+    st.playing = false;
+    cancelAnimationFrame(st.raf);
+  };
+  // Data baru tanpa mengganti dunia (jeda demo, pasien yang ditunggu): tanpa membangun ulang.
+  const update = (next) => {
+    auto.wait = next.auto_wait || null;
+    if (next.paused && st.playing) { demoPaused = true; setPlaying(false); }
+    else if (!next.paused && demoPaused) { demoPaused = false; if (!st.playing) setPlaying(true); }
+  };
+  return { cleanup, update };
+}
+
+// ---------- demo otomatis: barisan pasien yang sudah keluar ----------
+
+const EXIT_ROW_X = 560;   // kanan label "Pintu Keluar" (label di exit.x + 330)
+const EXIT_ROW_STEP = 58;
+
+function drawExitRow(group, exited, data) {
+  // Pasien yang sudah selesai berdiri berjejer kecil di Pintu Keluar (maks. 10, terbaru di kanan).
+  group.replaceChildren();
+  const exit = data.exit;
+  (exited || []).forEach((p, i) => {
+    const x = exit.x + EXIT_ROW_X + i * EXIT_ROW_STEP;
+    const y = exit.y + 46;
+    const g = el("g", { class: "exit-person", transform: `translate(${x} ${y})` }, group);
+    // sprite yang sama dengan pasien aktif, diperkecil; bukan kelas "patient" (bukan pasien aktif)
+    const person = patientUse(g, data.colors.category[String(p.category)] || GREY);
+    person.g.setAttribute("class", "exit-figure");
+    person.g.setAttribute("transform", "scale(0.72)");
+    txt(g, 0, 13, p.label, { class: "exit-tag", "text-anchor": "middle" });
+    txt(g, 0, 21, p.category || "-", { class: "exit-tag cat", "text-anchor": "middle" });
+  });
+  group.dataset.count = String((exited || []).length);
+}
 
 export default function (component) {
   const { data, parentElement } = component;
   const root = parentElement.querySelector(".hw");
   if (!root || !data) return;
+  const focusSig = data.focus ? [data.focus.turn_key || null, data.focus.total, data.focus.path] : null;
   const signature = JSON.stringify([
     data.mode, data.total, data.path || null, data.patient ? data.patient.id : null,
     data.source || null, data.patients ? data.patients.length : 0, data.turn_key || null,
+    data.population ? data.population.key : null, focusSig, data.live_epoch || 0,
+    data.demo ? data.demo.epoch || 0 : null,
   ]);
   const existing = instances.get(parentElement);
-  if (existing && existing.signature === signature) return;
+  if (existing && existing.signature === signature) {
+    if (existing.update) existing.update(data);
+    return;
+  }
   if (existing) existing.cleanup();
 
   root.classList.toggle("compact", data.layout === "compact");
+  root.classList.toggle("live", data.mode === "live");
+  root.classList.remove("focusing", "demo-left");
+  root.classList.toggle("demo", Boolean(data.demo));
+  root.querySelector(".hw-live").hidden = data.mode !== "live";
+  root.querySelector('[data-act="reset"]').textContent = data.mode === "live" ? "Mulai ulang" : "Ulang";
   // Sisa mode sebelumnya dibersihkan.
   root.querySelector(".hw-log").hidden = false;
   root.querySelector(".hw-summary").hidden = true;
@@ -1038,8 +1372,22 @@ export default function (component) {
     }
   }
 
+  if (data.mode === "live") {
+    const { cleanup, update } = mountLive(root, data, component.setTriggerValue);
+    scrollChatSoon(data);
+    instances.set(parentElement, { signature, cleanup, update });
+    return cleanup;
+  }
+
   const world = buildWorld(root, data);
-  const state = { t: 0, playing: false, speed: 1, raf: 0, last: 0 };
+  const state = { t: 0, playing: false, speed: 1, raf: 0, last: 0, after: 0 };
+  // Demo otomatis (mode single): aba-aba "done" setelah balasan selesai diputar
+  // (pasien keluar) + jeda baca; jeda/lanjut dan kecepatan dari Python.
+  let demo = data.demo || null;
+  let fired = null;
+  const exitRow = demo ? el("g", { class: "exit-row" }, root.querySelector(".hw-map")) : null;
+  if (exitRow) drawExitRow(exitRow, demo.exited, data);
+  const demoWaits = () => Boolean(demo && demo.wait && fired !== demo.wait && data.turn_key === demo.wait);
   const play = root.querySelector('[data-act="play"]');
   const scrub = root.querySelector(".hw-scrub");
   const speed = root.querySelector(".hw-speed");
@@ -1050,13 +1398,25 @@ export default function (component) {
     scrub.value = String(Math.round((state.t / world.total) * 1000));
     play.textContent = state.playing ? "Jeda" : state.t >= world.total ? "Putar lagi" : "Putar";
   }
+  function fireDone() {
+    fired = demo.wait;
+    state.playing = false;
+    if (demo.leave) root.classList.add("demo-left");   // pasien keluar dari denah
+    component.setTriggerValue("done", demo.wait);
+  }
   function frame(now) {
     if (!state.playing) return;
-    if (state.last) state.t += ((now - state.last) / 1000) * state.speed;
+    const dt = state.last ? ((now - state.last) / 1000) * state.speed : 0;
     state.last = now;
+    state.t += dt;
     if (state.t >= world.total) {
       state.t = world.total;
-      state.playing = false;
+      if (demoWaits()) {
+        state.after += dt;
+        if (state.after >= AUTO_READ) fireDone();
+      } else {
+        state.playing = false;
+      }
     }
     draw();
     if (state.playing) state.raf = requestAnimationFrame(frame);
@@ -1089,24 +1449,34 @@ export default function (component) {
   root.hwSeek = (t) => { setPlaying(false); seek(t); };
   root.hwTotal = world.total;
   root.hwMarks = world.marks;
-  root.hwState = () => ({ t: state.t, playing: state.playing, speed: state.speed });
+  root.hwState = () => ({
+    t: state.t, playing: state.playing, speed: state.speed, total: world.total, after: state.after,
+    demo: Boolean(demo), fired, wait: demo ? demo.wait : null,
+    exitRow: exitRow ? exitRow.childElementCount : 0, left: root.classList.contains("demo-left"),
+  });
+
+  function applyDemo(next) {
+    demo = next;
+    state.speed = Number(demo.speed) || 1;
+    speed.value = String(state.speed);
+    if (exitRow) drawExitRow(exitRow, demo.exited, data);
+    if (demo.paused) setPlaying(false);
+    else if (!state.playing && (state.t < world.total || demoWaits())) setPlaying(true);
+  }
 
   state.t = clamp(data.start_at || 0, 0, world.total);
   draw();
-  if (data.autoplay && state.t < world.total) setPlaying(true);
-  if (data.scroll_chat) {
-    // Kolom chat Konsultasi: gulir ke balasan terbaru saat peta memutar giliran baru.
-    const scrollChat = () => {
-      const box = document.querySelector(data.scroll_chat);
-      if (box) box.scrollTop = box.scrollHeight;
-    };
-    requestAnimationFrame(scrollChat);
-    setTimeout(scrollChat, 400);
+  if (demo) {
+    applyDemo(demo);
+  } else if (data.autoplay && state.t < world.total) {
+    setPlaying(true);
   }
+  scrollChatSoon(data);
   const cleanup = () => {
     state.playing = false;
     cancelAnimationFrame(state.raf);
   };
-  instances.set(parentElement, { signature, cleanup });
+  const update = (next) => { if (demo && next.demo) applyDemo(next.demo); };
+  instances.set(parentElement, { signature, cleanup, update });
   return cleanup;
 }
