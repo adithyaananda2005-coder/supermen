@@ -142,13 +142,20 @@ def test_graph_loop_punya_sebelas_node_dan_tiga_back_edge():
     assert ("reviewer", "safe_report") in edges and ("safe_report", "__end__") in edges
 
 
+def _module_hilang(module_name):
+    raise ModuleNotFoundError(f"No module named {module_name!r}", name=module_name)
+
+
 def test_graph_loop_ketat_menolak_node_anggota_yang_belum_ada():
-    with pytest.raises(RuntimeError, match="belum tersedia"):
-        build_graph(STUB_NODES, loops=True)
+    # Semua node sudah di-merge; modul yang hilang disimulasikan.
+    with patch("graph.import_module", side_effect=_module_hilang):
+        with pytest.raises(RuntimeError, match="belum tersedia"):
+            build_graph(STUB_NODES, loops=True)
 
 
 def test_graph_loop_untuk_diagram_memakai_penanda():
-    g = build_graph(STUB_NODES, allow_missing=True, loops=True)
+    with patch("graph.import_module", side_effect=_module_hilang):
+        g = build_graph(STUB_NODES, allow_missing=True, loops=True)
     with pytest.raises(RuntimeError, match="belum terintegrasi"):
         g.invoke(stub_case("stub_low"))
 

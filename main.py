@@ -1,6 +1,7 @@
 """Runner Supermen: jalankan pasien dari awal sampai akhir dan cetak laporannya.
 
-Tanpa argumen: P001 dan satu pasien tidak valid, memakai node asli dan graph loop.
+Tanpa argumen: graph loop dengan node asli. P001, satu pasien tidak valid, lalu empat
+              pasien yang memicu loop (dekat ambang, imputasi, dua perbaikan data).
 --input FILE.json : satu pasien dari file JSON (patient_id + raw_input).
 --demo            : graph dengan STUB (tests/stubs.py), untuk uji routing saja.
                     Dengan loop, ditambah tiga pasien STUB yang memicu loop.
@@ -39,6 +40,23 @@ P_INVALID: PatientState = {
 }
 
 DEFAULT_CASES = (P001, P_INVALID)
+
+# Pasien asli yang memicu loop (tanpa argumen, graph loop). Tidak ikut --no-loop,
+# sehingga keluaran --no-loop tetap sama dengan docs/hasil_main.txt.
+LOOP_CASES: tuple[PatientState, ...] = (
+    # Data uji indeks 282: probabilitas 0.6107, dekat ambang 60% -> simulasi 2 putaran.
+    {"patient_id": "UJI-282", "raw_input": {
+        "age": 42, "anaemia": 0, "creatinine_phosphokinase": 64, "diabetes": 0,
+        "ejection_fraction": 30, "high_blood_pressure": 0, "platelets": 215000,
+        "serum_creatinine": 3.8, "serum_sodium": 128, "sex": 1, "smoking": 1}},
+    # P001 tanpa EF dan kreatinin: diimputasi median -> 0.3577 UNCERTAIN, simulasi.
+    {"patient_id": "P001-IMPUTASI", "raw_input": {
+        **P001["raw_input"], "ejection_fraction": None, "serum_creatinine": None}},
+    # EF ditulis sebagai pecahan -> repair mengubah 0.20 menjadi 20.
+    {"patient_id": "P003-REPAIR", "raw_input": {**P001["raw_input"], "ejection_fraction": 0.20}},
+    # Kreatinin dalam umol/L -> repair mengubah 168 menjadi 1.9 mg/dL.
+    {"patient_id": "P004-KREATININ", "raw_input": {**P001["raw_input"], "serum_creatinine": 168}},
+)
 
 # Pasien STUB untuk --demo dengan loop (probabilitas dan hasil simulasi buatan,
 # lihat tests/stubs.py). Tidak pernah dijalankan dengan node asli.
@@ -156,8 +174,8 @@ def main(argv: list[str] | None = None) -> int:
             graph = build_graph(loops=loops)  # Ketat: semua node asli harus tersedia.
 
         cases = [load_case(args.input)] if args.input else list(DEFAULT_CASES)
-        if args.demo and loops and not args.input:
-            cases += list(DEMO_LOOP_CASES)
+        if loops and not args.input:
+            cases += list(DEMO_LOOP_CASES if args.demo else LOOP_CASES)
 
         if args.diagram:
             args.diagram.parent.mkdir(parents=True, exist_ok=True)

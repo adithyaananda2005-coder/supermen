@@ -527,8 +527,17 @@ EXPECTED_SUPERMEN_EDGES = {
 }
 
 
-@pytest.mark.parametrize("g", [graph_module.graph, build_graph()], ids=["studio", "ketat"])
-def test_graph_supermen_lama_tidak_berubah(g):
-    drawn = g.get_graph()
+def test_graph_supermen_lama_tidak_berubah():
+    drawn = build_graph().get_graph()
     assert set(drawn.nodes) == EXPECTED_SUPERMEN_NODES
     assert {(e.source, e.target, e.conditional) for e in drawn.edges} == EXPECTED_SUPERMEN_EDGES
+
+
+def test_graph_studio_adalah_versi_loop():
+    def structure(g):
+        drawn = g.get_graph()
+        return set(drawn.nodes), {(e.source, e.target, e.conditional) for e in drawn.edges}
+
+    nodes, edges = structure(graph_module.graph)
+    assert (nodes, edges) == structure(build_graph(loops=True))
+    assert {"evaluator", "simulation", "repair", "reviewer", "safe_report"} <= nodes

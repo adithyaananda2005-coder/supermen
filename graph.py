@@ -310,6 +310,5 @@ def build_graph(
 
 # Objek yang dibaca LangSmith Studio (langgraph.json -> ./graph.py:graph).
 # Membuat graph tidak menjalankan pasien dan tidak memuat model.
-# Masih graph linear: chat, web, dan Studio pindah ke loops=True di langkah 4,
-# setelah node Niken dan Devina di-merge.
-graph = build_graph(allow_missing=True)
+# Versi loop (11 node, 3 loop): semua node asli Niken dan Devina sudah tersedia.
+graph = build_graph(loops=True)

@@ -102,7 +102,8 @@ class PatientExtraction(BaseModel):
     topik_pertanyaan: QuestionTopic | None = Field(
         description="Hanya untuk pertanyaan_umum (null jika data_pasien). tentang_sistem: "
         "cara memakai Supermen, arti 11 atribut klinis, arti kategori LOW/UNCERTAIN/"
-        "HIGH/REVIEW, cara kerja agen, dataset, atau batasan sistem. di_luar_cakupan: "
+        "HIGH/REVIEW, cara kerja agen, dataset, batasan sistem, atau pengertian dasar "
+        "gagal jantung (misalnya apa itu gagal jantung). di_luar_cakupan: "
         "semua hal lain, termasuk pengetahuan umum, berita, politik, resep, saran "
         "diet, diagnosis, obat, dan dosis. Jika ragu, pilih di_luar_cakupan."
     )
@@ -162,8 +163,9 @@ Aturan:
 - topik_pertanyaan (hanya untuk pertanyaan_umum; null untuk data_pasien):
   tentang_sistem jika pesan menanyakan Supermen itu sendiri: cara memakainya, arti
   salah satu dari 11 atribut klinis (misalnya ejection fraction, CPK, kreatinin),
-  arti kategori LOW/UNCERTAIN/HIGH/REVIEW, cara kerja agen, dataset, atau batasan
-  sistem. di_luar_cakupan untuk semua hal lain: pengetahuan umum, berita, politik,
+  arti kategori LOW/UNCERTAIN/HIGH/REVIEW, cara kerja agen, dataset, batasan
+  sistem, atau pengertian dasar gagal jantung ("Apa itu gagal jantung?").
+  di_luar_cakupan untuk semua hal lain: pengetahuan umum, berita, politik,
   tokoh, resep, makanan, saran diet atau gaya hidup, diagnosis, obat, dosis, dan
   obrolan bebas. Jika ragu, pilih di_luar_cakupan."""
 
@@ -190,9 +192,18 @@ SYSTEM_FACTS = """FAKTA SUPERMEN (satu-satunya sumber jawaban):
   REVIEW = data tidak valid sehingga prediksi tidak dijalankan sampai diperbaiki.
 - Alur agen (LangGraph): chat_intake membaca pesan; general_answer menjawab
   pertanyaan tentang sistem; out_of_scope menolak pertanyaan di luar cakupan;
-  ask_missing menanyakan data kurang; run_supermen menjalankan enam agen intake
+  ask_missing menanyakan data kurang; run_supermen menjalankan agen intake
   (validasi), cleaning (imputasi), classification (Random Forest), triage
   (ambang 30% dan 60%), recommendation, dan report; chat_response menyusun balasan.
+- Loop tanpa LLM: repair memperbaiki satuan yang jelas salah (fraksi ejeksi 0,2
+  menjadi 20%; kreatinin umol/L menjadi mg/dL); evaluator menilai keyakinan
+  (TINGGI/SEDANG/RENDAH); pasien dekat ambang diuji ulang oleh simulation paling
+  banyak 2 putaran; reviewer memeriksa laporan, paling banyak 2 revisi, lalu
+  laporan aman. Loop tidak pernah menurunkan kategori HIGH.
+- Gagal jantung (pengertian umum): keadaan ketika jantung tidak mampu memompa
+  darah sebanyak yang dibutuhkan tubuh. Fraksi ejeksi yang rendah berarti bilik
+  kiri memompa lebih sedikit darah setiap denyut. Supermen tidak mendiagnosis
+  gagal jantung; untuk gejala, pemeriksaan, dan pengobatan, rujuk ke tenaga kesehatan.
 - Dataset: Heart Failure Clinical Records dari UCI Machine Learning Repository,
   299 pasien.
 - Batasan: hasil adalah simulasi, bukan diagnosis, tidak memberi saran
@@ -411,7 +422,7 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
     """Rakit graph supermen_chat.
 
     llm: model chat LangChain; default ChatGroq dibuat saat pertama dipakai.
-    supermen_graph: graph 6 node; default build_graph() dari graph.py (ketat).
+    supermen_graph: graph supermen; default build_graph(loops=True) dari graph.py (ketat).
     checkpointer: untuk CLI/tes. Studio menyediakan penyimpanan thread sendiri.
     include_notices: False untuk halaman web. Balasan tanpa penafian, paragraf
         kemampuan hanya jika ditanya, dan jawaban hasil tanpa baris angka
@@ -433,7 +444,7 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
         if "supermen" not in cache:
             from graph import build_graph
 
-            cache["supermen"] = build_graph()
+            cache["supermen"] = build_graph(loops=True)
         return cache["supermen"]
 
     def chat_intake(state: ChatState) -> ChatState:

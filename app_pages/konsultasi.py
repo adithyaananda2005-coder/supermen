@@ -40,9 +40,9 @@ MODE_KEY = "konsul_map_mode"
 OVERRIDE_KEY = "konsul_map_override"
 POPULATIONS = {"60 pasien (data uji)": 60, "299 pasien (semua data)": 299}
 POPULATION_KEY = "konsul_population"
-STUB_NOTE = (
-    "Pasien contoh memakai graph loop: evaluator, simulation, repair, reviewer, dan "
-    "safe_report masih STUB sampai PR Niken dan Devina di-merge."
+EXAMPLE_NOTE = (
+    "Pasien contoh memakai graph loop asli: evaluator, simulation, repair, reviewer, "
+    "dan safe_report berjalan tanpa LLM."
 )
 PLACEHOLDER = "Tulis data pasien atau pertanyaan Anda"
 THINKING = "Sedang memproses..."
@@ -529,7 +529,7 @@ def render_patient_map(values: dict) -> None:
         case = world_trace.example_cases()[label]
         payload = compact(example_world(label), f"contoh-{override['n']}",
                           source=f"Pasien contoh: {case['patient_id']}")
-        note = f"{case['note']} {STUB_NOTE}"
+        note = f"{case['note']} {EXAMPLE_NOTE}"
     else:
         next_id = f"CHAT-{int(values.get('patient_count') or 0) + 1:03d}"
         payload = session_world(world_history(st.session_state.history), next_id)
@@ -562,12 +562,14 @@ def render_population() -> None:
     render_world(payload, key=WORLD_KEY)
 
     with st.container(key="konsul_population_results"):
-        st.markdown("**Validasi terhadap DEATH_EVENT asli** (model asli, loop nonaktif)")
+        st.markdown("**Validasi terhadap DEATH_EVENT asli** (model asli, graph loop)")
         cols = st.columns(4)
         cols[0].metric("Akurasi (ambang 0.5)", f"{metrics['accuracy']:.4f}")
         cols[1].metric("Presisi", f"{metrics['precision']:.4f}")
         cols[2].metric("Recall", f"{metrics['recall']:.4f}")
-        cols[3].metric("Pasien yang berputar", metrics["looped"])
+        cols[3].metric("Pasien yang berputar", metrics["looped"],
+                       help=f"Masuk uji ketahanan atau perbaikan; {metrics['low_confidence']} "
+                            "pasien berakhir dengan keyakinan RENDAH.")
         left, right = st.columns([2, 3])
         with left:
             st.markdown("**Confusion matrix** (ambang 0.5)")

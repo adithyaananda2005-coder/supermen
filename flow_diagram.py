@@ -56,7 +56,7 @@ NODE_INFO: dict[str, dict] = {
         reads=["collected_input", "missing_asked"], writes=["messages", "missing_asked"]),
     "run_supermen": dict(
         role="percakapan", layer=CHAT,
-        task="Menjalankan graph supermen 6 node sebagai sub-graph dan menyalin hasilnya.",
+        task="Menjalankan graph supermen (loop, node asli) sebagai sub-graph dan menyalin hasilnya.",
         reads=["collected_input", "patient_count"],
         writes=["patient_id", "is_valid", "validation_notes", "imputed_fields", "probability_rf",
                 "risk_category", "recommendation", "report", "supermen_path"]),

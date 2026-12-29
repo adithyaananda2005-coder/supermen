@@ -17,6 +17,11 @@ needs_model = pytest.mark.skipif(
 )
 SIX = ["intake", "cleaning", "classification", "triage", "recommendation", "report"]
 INVALID_PATH = ["intake", "recommendation", "report"]
+# Sub-graph chat memakai graph loop asli: P001 tegas (keyakinan TINGGI) tanpa simulasi,
+# laporan langsung lolos reviewer.
+CHAT_P001_PATH = ["intake", "cleaning", "classification", "triage", "evaluator",
+                  "recommendation", "report", "reviewer"]
+CHAT_INVALID_PATH = [*INVALID_PATH, "reviewer"]
 
 
 @pytest.fixture(scope="module")
@@ -153,7 +158,7 @@ def test_supermen_path_p001_enam_node_berurutan():
     chat = Chat(FakeLLM([extraction(**P001_PART1), extraction(**P001_PART2)]))  # sub-graph asli
     chat.send("Pasien laki-laki 65 tahun ...")
     state = chat.send("CPK 582, trombosit 265 ribu.")
-    assert state["supermen_path"] == SIX
+    assert state["supermen_path"] == CHAT_P001_PATH
     assert state["risk_category"] == "HIGH"
     assert f"{state['probability_rf']:.2%}" == "85.72%"
 
@@ -162,7 +167,7 @@ def test_supermen_path_data_tidak_valid():
     invalid = {**P001_RAW, "ejection_fraction": 150}
     state = Chat(FakeLLM([extraction(**invalid)])).send("data dengan EF 150")  # sub-graph asli
     assert state["risk_category"] == "REVIEW"
-    assert state["supermen_path"] == INVALID_PATH
+    assert state["supermen_path"] == CHAT_INVALID_PATH
 
 
 @needs_model

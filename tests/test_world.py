@@ -76,9 +76,12 @@ def test_pasien_dekat_ambang_kembali_ke_triage_dengan_putaran(payloads):
     payload = by_id(payloads, "UJI-282")
     assert round(payload["patient"]["probability"], 4) == 0.6107
     back = [e for e in payload["events"] if e["back_edge"]]
-    assert [(e["from"], e["node"], e["round"]) for e in back] == [("simulation", "triage", 1)]
-    assert [e["visit"] for e in payload["events"] if e["node"] == "triage"] == [1, 2]
+    # Node asli: suara pohon terbelah -> dua putaran simulasi (batas MAX_SIM), HIGH tetap.
+    assert [(e["from"], e["node"], e["round"]) for e in back] == [
+        ("simulation", "triage", 1), ("simulation", "triage", 2)]
+    assert [e["visit"] for e in payload["events"] if e["node"] == "triage"] == [1, 2, 3]
     assert back[0]["loop"] == "simulasi"
+    assert payload["patient"]["category"] == "HIGH" and payload["patient"]["confidence"] == "RENDAH"
 
 
 def test_p001_imputasi_memicu_loop_keyakinan(payloads):
@@ -137,7 +140,9 @@ def test_populasi_data_uji_sama_dengan_evaluasi_terbaru(population):
     assert round(metrics["precision"], 4) == 0.5455
     assert round(metrics["recall"], 4) == 0.6316
     assert metrics["confusion"] == [[31, 10], [7, 12]]
-    assert metrics["looped"] == 0
+    # Graph loop asli: 27 pasien masuk loop (uji ketahanan), 8 berakhir keyakinan RENDAH.
+    assert metrics["looped"] == 27
+    assert metrics["low_confidence"] == 8
 
 
 def test_populasi_kalibrasi_per_kategori(population):
@@ -153,9 +158,10 @@ def test_kategori_populasi_sesuai_ambang_triage(population):
     for patient in patients:
         p = patient["probability"]
         expected = "LOW" if p < 0.30 else "HIGH" if p > 0.60 else "UNCERTAIN"
-        assert patient["category"] == expected
-        assert patient["path"] == ["intake", "cleaning", "classification", "triage",
-                                   "recommendation", "report"]
+        assert patient["category"] == expected                       # loop tidak mengubah kategori
+        assert patient["path"][:5] == ["intake", "cleaning", "classification", "triage", "evaluator"]
+        assert patient["path"][-3:] == ["recommendation", "report", "reviewer"]
+        assert patient["path"].count("simulation") == patient["simulation_rounds"] <= 2
 
 
 def test_payload_populasi(population):
@@ -307,13 +313,14 @@ def test_panel_bertambah_bertahap_satu_per_satu(payloads):
 
 def test_loop_tampil_sebagai_koridor_putaran_setelah_dilalui(payloads):
     payload = by_id(payloads, "UJI-282")
-    (loop,) = payload["loops"]
-    assert (loop["from"], loop["to"], loop["round"]) == ("simulation", "triage", 1)
-    sim = next(e for e in payload["events"] if e["node"] == "simulation")
-    assert loop["t_show"] == sim["t"]["send"]                          # baru tampil saat dilalui
-    assert loop["points"] == world_trace.route("simulation", "triage")
+    loops = payload["loops"]
+    assert [(l["from"], l["to"], l["round"]) for l in loops] == [
+        ("simulation", "triage", 1), ("simulation", "triage", 2)]
+    sims = [e for e in payload["events"] if e["node"] == "simulation"]
+    assert [l["t_show"] for l in loops] == [e["t"]["send"] for e in sims]  # baru tampil saat dilalui
+    assert loops[0]["points"] == world_trace.route("simulation", "triage")
     rounds = [e["message"]["round"] for e in payload["events"] if e["node"] == "triage"]
-    assert rounds == [0, 1]                                            # label "putaran 1" di panel
+    assert rounds == [0, 1, 2]                                         # label "putaran n" di panel
     assert by_id(payloads, "P001")["loops"] == []
 
 
@@ -335,7 +342,7 @@ def test_jadwal_populasi_antre_satu_per_ruangan(population):
         assert plan["colored_at"] == triage["end"]                     # baju abu-abu sampai triage
         for leg in plan["legs"]:
             assert leg["depart"] <= leg["arrive"] <= leg["start"] < leg["end"]
-    assert set(payload["routes"]) >= {"entry>intake", "report>exit"}
+    assert set(payload["routes"]) >= {"entry>intake", "reviewer>exit"}   # reviewer node terakhir
 
 
 # ---------- putar ulang dari Konsultasi ----------
@@ -353,8 +360,8 @@ def chat_history():
         {"id": "a2", "role": "assistant", "path": ["chat_intake", "run_supermen", "chat_response"],
          "collected": raw,
          "result": {"patient_id": "CHAT-001", "risk_category": "HIGH", "probability_rf": 0.857161034,
-                    "supermen_path": ["intake", "cleaning", "classification", "triage",
-                                      "recommendation", "report"]}},
+                    "supermen_path": ["intake", "cleaning", "classification", "triage", "evaluator",
+                                      "recommendation", "report", "reviewer"]}},
     ]
 
 
@@ -376,11 +383,13 @@ def test_putar_ulang_konsultasi_memakai_graph_asli_dan_agen_chat():
     payload = world_trace.replay_payload(world_trace.build_chat_supermen_graph(), request)
     assert payload["autoplay"] is True and payload["replay"]["matches"] is True
     assert payload["path"] == ["chat_intake", "ask_missing", "chat_intake", "intake", "cleaning",
-                               "classification", "triage", "recommendation", "report", "chat_response"]
+                               "classification", "triage", "evaluator", "recommendation", "report",
+                               "reviewer", "chat_response"]
     pairs = [(e["message"]["sender"], e["message"]["receiver"]) for e in payload["events"]]
     assert pairs[:4] == [("chat_intake", "ask_missing"), ("ask_missing", "pengguna"),
                          ("chat_intake", "intake"), ("intake", "cleaning")]
-    assert pairs[-2:] == [("report", "chat_response"), ("chat_response", "pengguna")]
+    assert pairs[-3:] == [("report", "reviewer"), ("reviewer", "chat_response"),
+                          ("chat_response", "pengguna")]
     assert payload["events"][1]["message"]["text"] == "Mohon lengkapi CPK dan trombosit."
     assert payload["patient"]["category"] == "HIGH"
     assert round(payload["patient"]["probability"], 4) == 0.8572
@@ -488,8 +497,8 @@ def test_pasien_yang_sama_melanjutkan_setelah_data_lengkap():
     intake = next(e for e in payload["events"] if e["node"] == "intake")
     assert intake["walk"]["from"] == "intake"
     assert [e["node"] for e in payload["events"][2:]] == [
-        "chat_intake", "intake", "cleaning", "classification", "triage", "recommendation", "report",
-        "chat_response"]
+        "chat_intake", "intake", "cleaning", "classification", "triage", "evaluator", "recommendation",
+        "report", "reviewer", "chat_response"]
     assert payload["final_walk"]["to"] == "exit"
     assert payload["patient"]["category"] == "HIGH" and round(payload["patient"]["probability"], 4) == 0.8572
     assert payload["turn_key"] == "a2" != first["turn_key"]
@@ -599,8 +608,9 @@ def test_pasien_contoh_diputar_di_panel_kanan(monkeypatch):
     assert payload["layout"] == "compact" and payload["autoplay"] is True
     assert payload["patient"]["id"] == "P001" and payload["patient"]["category"] == "HIGH"
     assert round(payload["patient"]["probability"], 4) == 0.8572
-    assert payload["source"] == "Pasien contoh: P001" and payload["stub_nodes"]
-    assert any("STUB" in c.value for c in at.caption)
+    assert payload["source"] == "Pasien contoh: P001" and payload["stub_nodes"] == []
+    assert not any("STUB" in c.value for c in at.caption)                # semua node asli
+    assert any("graph loop asli" in c.value for c in at.caption)
 
     near = next(label for label in labels if "ambang" in label)
     at.button(key=f"example_{near}").click().run()
@@ -622,7 +632,7 @@ def test_populasi_di_panel_kanan_dan_kembali_ke_pasien_ini(monkeypatch):
     metrics = {m.label: m.value for m in at.metric}
     assert metrics["Akurasi (ambang 0.5)"] == "0.7167"
     assert metrics["Presisi"] == "0.5455" and metrics["Recall"] == "0.6316"
-    assert metrics["Pasien yang berputar"] == "0"
+    assert metrics["Pasien yang berputar"] == "27"
     frames = [d.value for d in at.dataframe]
     assert frames[0].values.tolist() == [[31, 10], [7, 12]]           # confusion matrix
     assert list(frames[1]["Kategori"]) == [r["kategori"] for r in at.session_state["konsul_world_metrics"]["calibration"]]

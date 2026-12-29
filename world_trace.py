@@ -6,11 +6,8 @@ agent_messages (graph loop) atau dari build_message atas State sebelum/sesudah
 setiap langkah (graph linear dan jejak Konsultasi). Tidak ada skrip animasi
 yang ditulis tangan: siapa berjalan ke mana dan kapan dihitung di sini.
 
-Mode satu pasien memakai graph loop: node asli (intake, cleaning, classification,
-triage, recommendation, report) ditambah STUB untuk node Niken dan Devina yang
-belum di-merge (evaluator, simulation, repair, reviewer, safe_report).
-Mode populasi memakai node asli dengan loop nonaktif.
-Putar ulang dari Konsultasi memakai graph linear asli yang sama dengan supermen_chat.
+Semua mode memakai graph loop dengan node asli (11 node, 3 loop): pasien contoh,
+populasi, dan putar ulang Konsultasi (graph yang sama dengan sub-graph supermen_chat).
 """
 from __future__ import annotations
 
@@ -96,7 +93,8 @@ CATEGORY_COLORS = {
 KIND_COLORS = {"request": "#2F6DB5", "feedback": "#D9822B", "decision": "#1D2A33", "info": "#7D868B"}
 KIND_LABELS = {"request": "permintaan", "feedback": "umpan balik", "decision": "keputusan", "info": "info"}
 BACK_EDGES = {("repair", "intake"), ("simulation", "triage"), ("reviewer", "report")}
-STUB_NODES = ("evaluator", "simulation", "repair", "reviewer", "safe_report")
+# Semua node loop sudah asli (Niken dan Devina); tidak ada lagi node STUB di web.
+STUB_NODES: tuple[str, ...] = ()
 LOOP_NAMES = {"repair_attempts": "perbaikan data", "simulation_round": "simulasi",
               "review_round": "revisi laporan"}
 
@@ -244,26 +242,24 @@ def _world(mode: str) -> dict[str, Any]:
 # ---------- graph untuk halaman ----------
 
 def build_single_graph():
-    """Graph loop: node asli + STUB untuk node anggota yang belum di-merge."""
-    from graph import build_graph, load_node
-    from tests.stubs import LOOP_STUB_NODES, intake_with_stub_hints
+    """Graph loop dengan semua node asli (11 node, 3 loop)."""
+    from graph import build_graph
 
-    nodes = {**LOOP_STUB_NODES, "intake": intake_with_stub_hints(load_node("intake"))}
-    return build_graph(nodes, loops=True)
+    return build_graph(loops=True)
 
 
 def build_population_graph():
-    """Node asli, loop nonaktif (sampai node Niken dan Devina di-merge)."""
+    """Graph loop asli: pasien dekat ambang ikut uji ketahanan."""
     from graph import build_graph
 
-    return build_graph()
+    return build_graph(loops=True)
 
 
 def build_chat_supermen_graph():
-    """Graph yang sama dengan sub-graph supermen_chat (linear, node asli)."""
+    """Graph yang sama dengan sub-graph supermen_chat (loop, node asli)."""
     from graph import build_graph
 
-    return build_graph()
+    return build_graph(loops=True)
 
 
 # ---------- pasien contoh ----------
@@ -370,9 +366,11 @@ def _message_point(node: str) -> str:
 def build_events(trace: dict[str, Any]) -> list[dict[str, Any]]:
     """Satu event per langkah graph, lengkap dengan pesan antaragen langkah itu.
 
-    Graph loop menulis agent_messages sendiri. Untuk graph linear (populasi dan
-    Konsultasi) pesan disusun dengan build_message dari State sebelum/sesudah
-    langkah; penerimanya node berikutnya di jalur, atau `pengguna` di akhir.
+    Graph loop menulis agent_messages sendiri. Jejak chat menempelkan pesan itu ke
+    langkahnya (`message`), karena nomor langkah sub-graph berbeda dengan nomor di
+    jejak gabungan. Langkah tanpa pesan (agen chat, graph linear) disusun dengan
+    build_message dari State sebelum/sesudah langkah; penerimanya node berikutnya
+    di jalur, atau `pengguna` di akhir.
     """
     recorded = {m["step"]: m for m in trace["final"].get("agent_messages") or []}
     path = trace["path"]
@@ -381,7 +379,10 @@ def build_events(trace: dict[str, Any]) -> list[dict[str, Any]]:
     before: Mapping[str, Any] = trace["initial"]
     for index, step in enumerate(trace["steps"], start=1):
         node, state = step["node"], step["state"]
-        message = recorded.get(index) or build_message(node, before, state, receivers[index - 1], index)
+        if step.get("message"):
+            message = {**step["message"], "receiver": receivers[index - 1], "step": index}
+        else:
+            message = recorded.get(index) or build_message(node, before, state, receivers[index - 1], index)
         visits[node] = visits.get(node, 0) + 1
         field = ROUND_FIELD.get(node)
         events.append({
@@ -483,7 +484,7 @@ def single_payload(graph, case: dict[str, Any]) -> dict[str, Any]:
     trace = trace_patient(graph, {"patient_id": case["patient_id"], "raw_input": case["raw_input"]})
     events = build_events(trace)
     patient = _patient_view(case["patient_id"], trace["final"])
-    return _single_world(events, patient, stub_nodes=list(STUB_NODES), source="graph loop (mode STUB)")
+    return _single_world(events, patient, stub_nodes=list(STUB_NODES), source="graph loop (node asli)")
 
 
 # ---------- jejak chat (Konsultasi) ----------
@@ -497,7 +498,7 @@ def _turn(entry: Mapping[str, Any]) -> dict[str, Any]:
 def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> dict[str, Any]:
     """Susun jejak chat: langkah agen chat + sub-graph supermen yang dijalankan ulang.
 
-    Setiap giliran yang menjalankan supermen dijalankan ulang dengan graph linear asli
+    Setiap giliran yang menjalankan supermen dijalankan ulang dengan graph loop asli
     dan data yang terkumpul pada giliran itu (deterministik, sama dengan saat chat).
     Hasilnya berbentuk sama dengan trace_patient, ditambah `receivers` dan `turn_starts`.
     """
@@ -518,8 +519,9 @@ def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> di
         for position, node in enumerate(path):
             following = path[position + 1] if position + 1 < len(path) else None
             if node == "run_supermen":
+                sub_messages = {m["step"]: m for m in sub["final"].get("agent_messages") or []}
                 for i, step in enumerate(sub["steps"]):
-                    steps.append(step)
+                    steps.append({**step, "message": sub_messages.get(i + 1)})
                     receivers.append(sub["steps"][i + 1]["node"] if i + 1 < len(sub["steps"])
                                      else following or USER)
                 continue
@@ -531,7 +533,10 @@ def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> di
                 receivers.append(following or USER)
     return {
         "initial": {"collected_input": {}}, "steps": steps, "receivers": receivers,
-        "path": [s["node"] for s in steps], "final": final, "supermen_path": supermen_path,
+        "path": [s["node"] for s in steps],
+        # Pesan sub-graph sudah menempel di langkahnya; nomornya tidak berlaku di jejak gabungan.
+        "final": {k: v for k, v in final.items() if k != "agent_messages"},
+        "supermen_path": supermen_path,
         "turn_starts": turn_starts,
     }
 
@@ -575,7 +580,7 @@ def replay_payload(graph, request: Mapping[str, Any]) -> dict[str, Any]:
     events = build_events(trace)
     return _single_world(
         events, _patient_view(request["patient_id"], trace["final"]),
-        source="Konsultasi (graph linear asli)", autoplay=True,
+        source="Konsultasi (graph loop asli)", autoplay=True,
         replay={"supermen_path": trace["supermen_path"],
                 "matches": trace["supermen_path"] == list(request["supermen_path"])},
     )
@@ -639,6 +644,8 @@ def run_population(graph, cases: pd.DataFrame) -> list[dict[str, Any]]:
             "probability": _probability(final.get("probability_rf")),
             "truth": int(row["DEATH_EVENT"]),
             "looped": int(final.get("iteration_count") or 0) > 0,
+            "confidence": final.get("confidence"),
+            "simulation_rounds": int(final.get("simulation_round") or 0),
         })
     return patients
 
@@ -671,6 +678,7 @@ def population_metrics(patients: list[dict[str, Any]], threshold: float = 0.5) -
         "confusion": [[tn, fp], [fn, tp]],
         "calibration": calibration,
         "looped": sum(1 for p in patients if p["looped"]),
+        "low_confidence": sum(1 for p in patients if p.get("confidence") == "RENDAH"),
         "prevalence": sum(p["truth"] for p in patients) / len(patients) if patients else None,
     }
 
