@@ -1,0 +1,23 @@
+{
+  "logreg_test": {
+    "accuracy": 0.7,
+    "precision": 0.5263,
+    "recall": 0.5263,
+    "roc_auc": 0.7343
+  },
+  "loop_keyakinan": {
+    "patients": 60,
+    "entered_simulation": 27,
+    "simulation_rounds": {
+      "0": 33,
+      "1": 24,
+      "2": 3
+    },
+    "confidence": {
+      "TINGGI": 33,
+      "SEDANG": 19,
+      "RENDAH": 8
+    },
+    "low_to_uncertain": 0
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "source": "data latih (split 80/20, seed 42)",
+  "numeric": {
+    "age": {
+      "q1": 51.5,
+      "median": 60.0,
+      "q3": 69.5,
+      "min": 40.0,
+      "max": 95.0
+    },
+    "creatinine_phosphokinase": {
+      "q1": 117.0,
+      "median": 253.0,
+      "q3": 582.0,
+      "min": 23.0,
+      "max": 7861.0
+    },
+    "ejection_fraction": {
+      "q1": 30.0,
+      "median": 38.0,
+      "q3": 45.0,
+      "min": 15.0,
+      "max": 80.0
+    },
+    "platelets": {
+      "q1": 212500.0,
+      "median": 263358.03,
+      "q3": 303500.0,
+      "min": 25100.0,
+      "max": 850000.0
+    },
+    "serum_creatinine": {
+      "q1": 0.9,
+      "median": 1.1,
+      "q3": 1.4,
+      "min": 0.5,
+      "max": 9.4
+    },
+    "serum_sodium": {
+      "q1": 134.0,
+      "median": 137.0,
+      "q3": 139.0,
+      "min": 113.0,
+      "max": 148.0
+    }
+  }
+}
