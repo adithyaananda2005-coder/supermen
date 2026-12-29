@@ -635,8 +635,55 @@ def session_payload(graph, history: Sequence[Mapping[str, Any]], next_patient_id
     payload["patient"] = patient
     payload["start_at"] = events[trace["turn_starts"][-1]]["t"]["start"]
     payload["turns"] = [{"id": t["id"], "path": t["path"]} for t in turns]
+    payload["turn_starts"] = list(trace["turn_starts"])
     payload["supermen_path"] = trace["supermen_path"]
     return payload
+
+
+# ---------- pesan antaragen di kolom chat (Konsultasi) ----------
+
+CHAT_LABELS = {USER: "Pengguna", "chat_intake": "Meja Informasi", "general_answer": "Meja Informasi",
+               "out_of_scope": "Meja Informasi", "chat_response": "Meja Informasi"}
+
+
+def _who(node: str, room: str, labels: Mapping[str, str]) -> str:
+    """Nama pengirim/penerima sama dengan yang dipakai denah (world.js `who`)."""
+    if node in CHAT_LABELS:
+        return CHAT_LABELS[node]
+    return "Pintu Keluar" if room == "exit" else labels.get(room, node)
+
+
+def agent_log(payload: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Pesan antaragen per giliran (kunci = id balasan chat, atau turn_key untuk satu giliran).
+
+    Urutannya sama dengan event denah (dan agent_messages sub-graph). `at` = detik di
+    denah saat amplop pesan tiba, dipakai untuk memunculkan pesan satu per satu di chat.
+    """
+    events = payload.get("events") or []
+    turns = payload.get("turns") or [{"id": payload.get("turn_key")}]
+    starts = payload.get("turn_starts") or [0]
+    rooms_by = {r["node"]: r for r in payload.get("rooms") or rooms()}
+    labels = {node: room["label"] for node, room in rooms_by.items()}
+    log: dict[str, list[dict[str, Any]]] = {}
+    for i, turn in enumerate(turns):
+        end = starts[i + 1] if i + 1 < len(starts) else len(events)
+        rows = []
+        for event in events[starts[i]:end]:
+            m = event["message"]
+            sender_room = rooms_by.get(m["sender_room"])
+            rows.append({
+                "step": event["step"],
+                "at": round(float(event["t"]["receive"]), 3) if "t" in event else None,
+                "sender": _who(m["sender"], m["sender_room"], labels),
+                "receiver": _who(m["receiver"], m["receiver_room"], labels),
+                "nodes": f"{m['sender']} → {m['receiver']}",
+                "kind": m["kind"], "kind_label": KIND_LABELS.get(m["kind"], m["kind"]),
+                "color": KIND_COLORS.get(m["kind"], KIND_COLORS["info"]),
+                "uniform": sender_room["uniform"] if sender_room else "#5D7D9A",
+                "round": int(m["round"]), "text": m["text"],
+            })
+        log[str(turn["id"])] = rows
+    return log
 
 
 
