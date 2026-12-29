@@ -25,6 +25,13 @@ RECOMMENDATIONS = {
 }
 
 
+# Tambahan untuk graph loop (fase 7): ditulis hanya jika evaluator menilai keyakinan RENDAH.
+LOW_CONFIDENCE_NOTE = (
+    "Keyakinan prediksi RENDAH: kategori tidak stabil pada uji ketahanan, "
+    "sehingga peninjauan tenaga kesehatan lebih diutamakan."
+)
+
+
 def recommendation_node(state: PatientState) -> PatientState:
     """Menghasilkan rekomendasi berdasarkan kategori risiko."""
 
@@ -35,6 +42,12 @@ def recommendation_node(state: PatientState) -> PatientState:
             f"Kategori risiko tidak valid: {category}"
         )
 
+    recommendation = RECOMMENDATIONS[category]
+
+    # Graph linear tidak punya field confidence, jadi teksnya tetap sama persis.
+    if category != "REVIEW" and state.get("confidence") == "RENDAH":
+        recommendation += " " + LOW_CONFIDENCE_NOTE
+
     return {
-        "recommendation": RECOMMENDATIONS[category]
+        "recommendation": recommendation
     }

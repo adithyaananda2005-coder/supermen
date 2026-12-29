@@ -16,6 +16,30 @@ NUMERIC_RANGES = {
     "serum_sodium": (100, 160),
 }
 
+# Konversi satuan yang bisa dikenali repair (loop perbaikan data, fase 7).
+# Hanya kesalahan penulisan yang jelas; nilai lain tidak pernah ditebak.
+CREATININE_UMOL_PER_MG = 88.4   # kreatinin: 1 mg/dL = 88.4 umol/L
+
+
+def repair_hint(feature, number):
+    """Petunjuk perbaikan untuk satu nilai di luar rentang, atau None jika tidak ada aturan."""
+    if feature == "ejection_fraction" and 0 < number < 1:
+        return {
+            "field": feature,
+            "value": number,
+            "reason": "di luar rentang 10-80; tampaknya ditulis sebagai pecahan (0-1), bukan persen",
+        }
+    if feature == "serum_creatinine" and number > NUMERIC_RANGES[feature][1]:
+        minimum, maximum = NUMERIC_RANGES[feature]
+        if minimum <= number / CREATININE_UMOL_PER_MG <= maximum:
+            return {
+                "field": feature,
+                "value": number,
+                "reason": "di luar rentang 0.3-10; tampaknya dalam umol/L, bukan mg/dL",
+            }
+    return None
+
+
 NUMERIC_PATTERN = re.compile(
     r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?"
 )
@@ -45,6 +69,8 @@ def intake_node(state: PatientState) -> PatientState:
     raw_input = state.get("raw_input")
     missing_fields = []
     validation_errors = []
+    error_fields = []      # atribut yang menyebabkan error (untuk repair_hints)
+    repair_hints = []
 
     if not isinstance(raw_input, dict):
         return review_result(
@@ -103,6 +129,10 @@ def intake_node(state: PatientState) -> PatientState:
                     f"{feature}: harus berada dalam "
                     f"rentang {minimum}-{maximum}."
                 )
+                error_fields.append(feature)
+                hint = repair_hint(feature, number)
+                if hint:
+                    repair_hints.append(hint)
 
         # 6. Pemeriksaan nilai CPK dan trombosit.
         if feature == "creatinine_phosphokinase" and number < 0:
@@ -129,7 +159,21 @@ def intake_node(state: PatientState) -> PatientState:
                 "Fitur kosong: " + ", ".join(missing_fields)
             )
 
-        return review_result(validation_errors)
+        result = review_result(validation_errors)
+        # Repair hanya berguna jika SEMUA error bisa diperbaiki: setiap error berasal dari
+        # atribut yang punya petunjuk, dan tidak ada error lain (tipe, biner, terlalu banyak kosong).
+        hinted = {hint["field"] for hint in repair_hints}
+        only_repairable = (
+            repair_hints
+            and len(validation_errors) == len(error_fields) + (1 if missing_fields else 0)
+            and set(error_fields) == hinted
+            and len(missing_fields) <= MAX_MISSING
+        )
+        hints = repair_hints if only_repairable else []
+        # Field hanya ditulis jika ada petunjuk, atau untuk mengosongkan petunjuk lama.
+        if hints or state.get("repair_hints"):
+            result["repair_hints"] = hints
+        return result
 
     validation_notes = ["Data pasien lolos validasi."]
 
@@ -139,7 +183,11 @@ def intake_node(state: PatientState) -> PatientState:
             + ", ".join(missing_fields)
         )
 
-    return {
+    result = {
         "is_valid": True,
         "validation_notes": validation_notes,
     }
+    # Setelah repair berhasil: petunjuk lama dikosongkan agar tidak dibaca ulang router.
+    if state.get("repair_hints"):
+        result["repair_hints"] = []
+    return result
