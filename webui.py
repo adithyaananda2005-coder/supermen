@@ -19,7 +19,8 @@ CSS = """
 /* Elemen bawaan Streamlit yang tidak perlu dilihat pengguna. */
 [data-testid="stMainMenu"], [data-testid="stAppDeployButton"],
 [data-testid="stDecoration"], [data-testid="stStatusWidget"], footer { display: none !important; }
-[data-testid="stHeader"] { background: transparent; }
+/* Menu atas berlatar solid: konten yang digulir tidak tembus ke belakang menu. */
+[data-testid="stHeader"] { background: #FBFAF7; border-bottom: 1px solid #ECE8DF; }
 
 /* Header */
 .sm-header { display: flex; align-items: center; gap: 0.9rem; margin: 0.25rem 0 1.5rem; }
@@ -115,13 +116,59 @@ CSS = """
 .sm-fields { font-size: 0.82rem; color: #5B6870; margin: 0.4rem 0 0.5rem; line-height: 1.7; }
 .sm-fields code { font-size: 0.78rem; }
 .sm-fit li { margin-bottom: 0.35rem; }
+/* ---------- Konsultasi dua kolom: chat kiri (40%), rumah sakit jantung kanan (60%) ---------- */
+/* Ruang atas dirapatkan agar chat dan denah muat satu layar 1366x768 tanpa menggulir halaman. */
+[data-testid="stMainBlockContainer"]:has(.st-key-konsul_cols) { padding-top: 4.4rem; padding-bottom: 0.8rem; }
+[data-testid="stMainBlockContainer"]:has(.st-key-konsul_cols) .sm-header { margin-bottom: 0.2rem; }
+.st-key-konsul_chat {
+  max-height: calc(100vh - 335px); min-height: 220px;
+  overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; scrollbar-width: thin;
+}
+.st-key-konsul_map { position: sticky; top: 3.75rem; }
+.sm-count { font-size: 0.84rem; color: #33434B; line-height: 1.25; min-width: 7.5rem; }
+.sm-count b { color: #12333A; display: block; }
+.sm-mini { height: 5px; border-radius: 3px; background: #E7E3DA; margin-top: 4px; overflow: hidden; }
+.sm-mini i { display: block; height: 100%; background: #0F6E6A; border-radius: 3px; }
+/* Layar sempit: kolom bertumpuk, chat di atas dan denah di bawah. */
+@media (max-width: 1000px) {
+  .st-key-konsul_cols [data-testid="stHorizontalBlock"] { flex-direction: column; flex-wrap: nowrap; }
+  .st-key-konsul_cols [data-testid="stColumn"] { width: 100% !important; flex: 1 1 auto !important; min-width: 100% !important; }
+  .st-key-konsul_chat { max-height: 62vh; }
+  .st-key-konsul_map { position: static; }
+}
 </style>
 """
 
 
+# Cegah terjemahan otomatis browser: nama "Supermen", label STUB, dan kategori
+# HIGH/LOW/UNCERTAIN/REVIEW harus tampil apa adanya. Meta google notranslate hanya
+# berlaku di <head>, jadi dipasang lewat st.html dengan JavaScript (fitur resmi
+# Streamlit, unsafe_allow_javascript) bersama atribut translate="no" di <html>.
+NOTRANSLATE_JS = """
+<script>
+(() => {
+  const doc = window.document;
+  doc.documentElement.setAttribute("translate", "no");
+  doc.documentElement.classList.add("notranslate");
+  if (!doc.querySelector('meta[name="google"][content="notranslate"]')) {
+    const meta = doc.createElement("meta");
+    meta.name = "google";
+    meta.content = "notranslate";
+    doc.head.appendChild(meta);
+  }
+})();
+</script>
+"""
+
+
+def install_notranslate() -> None:
+    st.html(NOTRANSLATE_JS, unsafe_allow_javascript=True)
+
+
 def render_header() -> None:
     st.markdown(
-        f'<div class="sm-header">{LOGO_SVG}<div><div class="sm-brand">{BRAND}</div>'
+        f'<div class="sm-header notranslate" translate="no">{LOGO_SVG}<div>'
+        f'<div class="sm-brand">{BRAND}</div>'
         f'<div class="sm-tagline">{TAGLINE}</div></div></div>',
         unsafe_allow_html=True,
     )

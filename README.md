@@ -5,33 +5,64 @@ Prototype akademik prioritisasi risiko pasien gagal jantung.
 Tim: Adithya, Niken, dan Devina. Framework: LangGraph dan LangChain.
 Sistem ini bukan alat diagnosis atau keputusan klinis.
 
-## Status awal
+## Status (Fase 7 selesai)
 
-Fondasi bersama ada di main. Branch feat/adithya-orchestration menambahkan
-graph, triage, runner, STUB pengujian (tests/stubs.py), tes pytest, dan
-konfigurasi Studio. Node Niken dan Devina ada di branch masing-masing dan
-dipasang otomatis oleh graph.py setelah PR mereka di-merge.
+Semua node sudah asli; tidak ada lagi node STUB di web, chat, Studio, atau main.py.
+Graph `supermen` berisi 11 node dengan 3 loop tanpa LLM:
 
-## Menjalankan bagian Adithya
+| Loop | Node | Batas | Pemilik |
+|---|---|---|---|
+| Perbaikan data | intake -> repair -> intake | MAX_REPAIR 1 | Devina |
+| Keyakinan prediksi | triage -> evaluator -> simulation -> triage | MAX_SIM 2 | Niken (evaluator, simulation), Adithya (triage loop) |
+| Pemeriksaan laporan | report -> reviewer -> report, lalu safe_report | MAX_REVIEW 2 | Devina |
 
-Setelah setup environment, jalankan dari branch ini:
+- Evaluator: margin ke ambang (< 0.05), suara pohon RF terbelah (30-70%), atau atribut
+  kunci diimputasi memicu simulasi. Putaran 1: 50 gangguan + skenario imputasi
+  Q1/median/Q3; putaran 2: 200 gangguan + LogReg sebagai info (tidak ikut memutuskan).
+  Seed 42. Keyakinan TINGGI/SEDANG/RENDAH.
+- Triage dalam loop hanya boleh menaikkan LOW -> UNCERTAIN; HIGH tidak pernah turun.
+- Repair hanya mengonversi satuan yang jelas (EF 0.20 -> 20; kreatinin umol/L -> mg/dL)
+  dan mencatatnya di `repair_log`.
+- Reviewer memeriksa laporan tanpa LLM; gagal terus -> `safe_report` (FALLBACK).
+- `recursion_limit` 30; kasus terburuk 21 langkah.
+- Random Forest tidak dilatih ulang: P001 tetap HIGH 85.72%.
+
+Pada 60 pasien data uji: 27 pasien masuk loop, keyakinan TINGGI 33 / SEDANG 19 /
+RENDAH 8, tidak ada LOW yang naik ke UNCERTAIN (`models/population_eval.json`).
+`tests/stubs.py` tetap dipakai untuk uji routing.
+
+## Cara menjalankan
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest -v
-.\.venv\Scripts\python.exe main.py --demo --diagram docs/alur_prototype.mmd
+.\.venv\Scripts\python.exe train_model.py          # sekali, membuat models/rf_bundle.joblib
+.\.venv\Scripts\python.exe prepare_evaluation.py   # sekali, kuartil data latih + LogReg (+-25 detik)
+.\.venv\Scripts\python.exe -m pytest -q
 ```
 
-Setelah semua PR masuk dan model dilatih (`python train_model.py`):
+Runner:
 
 ```powershell
-.\.venv\Scripts\python.exe main.py --save docs/hasil_main.txt
+.\.venv\Scripts\python.exe main.py                       # graph loop, 6 pasien (lihat di bawah)
+.\.venv\Scripts\python.exe main.py --messages --save docs/hasil_main_loop.txt
+.\.venv\Scripts\python.exe main.py --no-loop --save docs/hasil_main.txt   # graph linear 6 node
 .\.venv\Scripts\python.exe main.py --input examples/patient_valid.json
+.\.venv\Scripts\python.exe main.py --demo                # STUB, hanya uji routing
 ```
 
-Tanpa argumen, main.py menjalankan P001 dan satu pasien tidak valid memakai
-node asli. `--demo` memakai probabilitas buatan hanya untuk uji routing; mode
-asli tidak pernah diam-diam beralih ke STUB.
+Tanpa argumen, main.py menjalankan P001, P002-INVALID, UJI-282 (dekat ambang,
+simulasi 2 putaran, keyakinan RENDAH), P001-IMPUTASI (EF dan kreatinin kosong,
+0.3577 UNCERTAIN), P003-REPAIR (EF 0.20) dan P004-KREATININ (168 umol/L).
+`--no-loop` identik byte demi byte dengan `docs/hasil_main.txt`. Jika
+`prepare_evaluation.py` belum dijalankan, simulasi menghitung kuartil dan
+LogReg di memori (hasil sama, lebih lambat).
+
+Web (offline, tanpa CDN) dan Studio:
+
+```powershell
+.\.venv\Scripts\streamlit.exe run app.py
+.\.venv\Scripts\langgraph.exe dev   # Studio: graph supermen (versi loop) dan supermen_chat
+```
 
 Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
 [jawaban revisi 3 dan tabel State](docs/REVISI_3_INTEGRASI.md),

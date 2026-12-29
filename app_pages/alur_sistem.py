@@ -86,7 +86,7 @@ def change_step(delta: int, total: int) -> None:
 
 
 def render_full(chat_g, sup_g) -> None:
-    left, right = st.columns([3, 2], gap="large")
+    left, right = st.columns([7, 3], gap="large")
     with left:
         webui.flow_chart(
             alt="Diagram dua lapis: graph supermen_chat dengan graph supermen 6 node di dalam run_supermen"
@@ -96,8 +96,8 @@ def render_full(chat_g, sup_g) -> None:
         st.markdown(flow_diagram.legend_html(), unsafe_allow_html=True)
         st.markdown(
             "**Cara membaca**\n\n"
-            "- Lapis luar adalah graph `supermen_chat`: menerima pesan, lalu memilih satu dari tiga "
-            "rute (pertanyaan umum, data kurang, data cukup).\n"
+            "- Lapis luar adalah graph `supermen_chat`: menerima pesan, lalu memilih satu dari empat "
+            "rute (tentang sistem, di luar cakupan, data kurang, data cukup).\n"
             "- Kotak `run_supermen` adalah sub-graph `supermen`: enam agen berurutan dari validasi "
             "sampai laporan.\n"
             "- Data tidak valid langsung dari `intake` ke `recommendation`, tanpa prediksi.\n"

@@ -1,0 +1,35 @@
+<div class="hw notranslate" translate="no" role="region" aria-label="Simulasi rumah sakit Supermen">
+  <div class="hw-stage">
+    <svg class="hw-map notranslate" translate="no" role="img" aria-label="Denah rumah sakit: petugas agen, pasien, dan pesan antaragen"></svg>
+  </div>
+  <aside class="hw-side">
+    <div class="hw-side-head">
+      <h4 class="hw-side-title">Percakapan agen</h4>
+      <span class="hw-source"></span>
+    </div>
+    <div class="hw-kinds"></div>
+    <ol class="hw-log" aria-live="polite"></ol>
+    <div class="hw-summary" hidden></div>
+    <div class="hw-typing" hidden></div>
+    <div class="hw-controls">
+      <div class="hw-row">
+        <button type="button" class="hw-btn" data-act="back" title="Pesan sebelumnya" aria-label="Pesan sebelumnya">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M10.5 3 5 8l5.5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="hw-btn hw-primary" data-act="play" aria-label="Putar atau jeda">Putar</button>
+        <button type="button" class="hw-btn" data-act="next" title="Pesan berikutnya" aria-label="Pesan berikutnya">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3 11 8l-5.5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+        <button type="button" class="hw-btn" data-act="reset" title="Ulang dari awal" aria-label="Ulang dari awal">Ulang</button>
+        <select class="hw-speed" aria-label="Kecepatan putar">
+          <option value="0.5">0.5x</option>
+          <option value="1" selected>1x</option>
+          <option value="2">2x</option>
+          <option value="4">4x</option>
+        </select>
+      </div>
+      <input type="range" class="hw-scrub" min="0" max="1000" value="0" aria-label="Posisi waktu simulasi">
+      <div class="hw-status" aria-live="polite"></div>
+    </div>
+  </aside>
+</div>

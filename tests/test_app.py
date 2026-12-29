@@ -49,8 +49,12 @@ def send(at: AppTest, text: str) -> AppTest:
     return at
 
 
-def sidebar_button(at: AppTest, label: str):
-    return next(b for b in at.sidebar.button if b.label == label)
+# Baris data pasien di atas chat (pengganti sidebar): label tombol -> kunci.
+PATIENT_ROW_KEYS = {"Pasien baru": "new_patient", "Lihat alur sistem": "see_flow"}
+
+
+def patient_button(at: AppTest, label: str):
+    return at.button(key=PATIENT_ROW_KEYS[label])
 
 
 def starter(at: AppTest, key: str):
@@ -66,8 +70,9 @@ def markdown_with(at: AppTest, marker: str) -> list[str]:
     return [m.value for m in at.markdown if marker in m.value]
 
 
-def sidebar_counter(at: AppTest) -> str:
-    return next(c.value for c in at.sidebar.caption if "terisi" in c.value)
+def patient_counter(at: AppTest) -> str:
+    count = markdown_with(at, "sm-count")[0]
+    return re.search(r"<span>(\d+ dari 11 terisi)</span>", count).group(1)
 
 
 # ---------- halaman tampil ----------
@@ -80,31 +85,33 @@ def test_halaman_kosong_menampilkan_sambutan_dan_tiga_kartu(fake_llm):
     assert "Supermen" in header and "bukan alat diagnosis" in header
     assert "AI" not in header  # identitas tanpa embel-embel "AI"
     assert markdown_with(at, "Selamat datang")  # sambutan, bukan halaman kosong
-    titles = ["Cek risiko pasien", "Apa itu gagal jantung?", "Data apa saja yang dibutuhkan?"]
-    for key, title in zip(("cek", "hf", "data"), titles):
+    titles = ["Cek risiko pasien", "Arti kategori risiko", "Data apa saja yang dibutuhkan?"]
+    for key, title in zip(("cek", "kategori", "data"), titles):
         assert f"**{title}**" in starter(at, key).label
     assert len(at.chat_input) == 1
     assert at.chat_input[0].placeholder == "Tulis data pasien atau pertanyaan Anda"
     assert len(at.chat_message) == 0
     # Penafian tampil satu kali di bawah kotak ketik.
     assert [c.value for c in at.caption if DISCLAIMER in c.value] == [DISCLAIMER]
-    # Panel data pasien di sidebar.
-    assert at.sidebar.subheader[0].value == "Data pasien"
-    assert sidebar_counter(at) == "0 dari 11 terisi"
-    assert [b.label for b in at.sidebar.button] == ["Pasien baru", "Lihat alur sistem"]
+    # Baris data pasien di atas chat; sidebar tidak dipakai lagi.
+    assert "<b>Data pasien</b>" in markdown_with(at, "sm-count")[0]
+    assert patient_counter(at) == "0 dari 11 terisi"
+    assert patient_button(at, "Pasien baru").label == "Pasien baru"
+    assert patient_button(at, "Lihat alur sistem").help == "Lihat alur sistem"
+    assert len(at.sidebar.button) == 0 and len(at.sidebar.markdown) == 0
 
 
 # ---------- kirim pesan ----------
 
 @needs_model
 def test_kirim_pesan_memunculkan_balasan(fake_llm):
-    fake_llm(extraction("pertanyaan_umum"), replies=["Gagal jantung adalah kondisi ..."])
-    at = send(start(), "Apa itu gagal jantung?")
+    fake_llm(extraction("pertanyaan_umum"), replies=["Ejection fraction adalah persen darah yang dipompa ..."])
+    at = send(start(), "Apa arti ejection fraction?")
     roles = [m.name for m in at.chat_message]
     assert roles == ["user", "assistant"]
-    assert at.chat_message[0].markdown[0].value == "Apa itu gagal jantung?"
+    assert at.chat_message[0].markdown[0].value == "Apa arti ejection fraction?"
     text = assistant_text(at)
-    assert "Gagal jantung adalah kondisi" in text
+    assert "Ejection fraction adalah persen darah" in text
     # Tidak mengulang penafian dan paragraf kemampuan di setiap balasan.
     assert DISCLAIMER not in text
     assert chat_graph.CAPABILITIES not in text
@@ -118,9 +125,9 @@ def test_kirim_pesan_memunculkan_balasan(fake_llm):
 def test_kartu_contoh_mengirim_pesan(fake_llm):
     fake_llm(extraction("pertanyaan_umum"))
     at = start()
-    starter(at, "hf").click().run()
+    starter(at, "kategori").click().run()
     assert not at.exception
-    assert at.chat_message[0].markdown[0].value == "Apa itu gagal jantung?"
+    assert at.chat_message[0].markdown[0].value == "Apa beda kategori LOW, UNCERTAIN, HIGH, dan REVIEW?"
     assert at.chat_message[1].name == "assistant"
 
 
@@ -140,8 +147,8 @@ def test_p001_dua_pesan_menampilkan_kartu_hasil_dari_state(fake_llm):
     at = start()
     starter(at, "cek").click().run()
     assert len(at.metric) == 0  # masih menanyakan CPK dan trombosit
-    assert sidebar_counter(at) == "9 dari 11 terisi"
-    rows = markdown_with(at.sidebar, "sm-rows")[0]
+    assert patient_counter(at) == "9 dari 11 terisi"
+    rows = markdown_with(at, "sm-rows")[0]
     assert "Laki-laki" in rows and "65 tahun" in rows and "1,9 mg/dL" in rows
     assert rows.count("sm-row empty") == 2  # CPK dan trombosit belum
 
@@ -173,8 +180,8 @@ def test_p001_dua_pesan_menampilkan_kartu_hasil_dari_state(fake_llm):
     assert path.index(">chat_intake<") < path.index(">run_supermen<") < path.index(">chat_response<")
     assert path.index(">intake<") < path.index(">classification<") < path.index(">report<")
     # Hasil akhir: panel kosong lagi untuk pasien berikutnya.
-    assert sidebar_counter(at) == "0 dari 11 terisi"
-    assert any("CHAT-001 sudah diproses" in c.value for c in at.sidebar.caption)
+    assert patient_counter(at) == "0 dari 11 terisi"
+    assert any("CHAT-001 sudah diproses" in c.value for c in at.caption)
 
 
 @needs_model
@@ -191,7 +198,7 @@ def test_review_menampilkan_kartu_abu_abu(fake_llm):
     for name in ("sup_cleaning", "sup_classification", "sup_triage"):
         assert fills[name] == FADED.fill, name
     assert "Cukup kirim nilai yang diperbaiki saja" in assistant_text(at)
-    assert sidebar_counter(at) == "11 dari 11 terisi"  # data disimpan untuk diperbaiki
+    assert patient_counter(at) == "11 dari 11 terisi"  # data disimpan untuk diperbaiki
 
 
 # ---------- pasien baru ----------
@@ -201,19 +208,19 @@ def test_pasien_baru_mengosongkan_percakapan(fake_llm):
     llm = fake_llm(extraction(**P001_PART1), extraction(age=50))
     at = send(start(), "Pasien laki-laki 65 tahun ...")
     assert len(at.chat_message) == 2
-    assert sidebar_counter(at) == "9 dari 11 terisi"
+    assert patient_counter(at) == "9 dari 11 terisi"
     old_thread = at.session_state.thread_id
 
-    sidebar_button(at, "Pasien baru").click().run()
+    patient_button(at, "Pasien baru").click().run()
     assert not at.exception
     assert len(at.chat_message) == 0
     assert at.session_state.thread_id != old_thread
-    assert sidebar_counter(at) == "0 dari 11 terisi"
+    assert patient_counter(at) == "0 dari 11 terisi"
     assert markdown_with(at, "Selamat datang")
 
     send(at, "umur 50")  # thread baru: data pasien lama tidak terbawa
     assert "1 dari 11 data sudah tercatat" in assistant_text(at)
-    assert sidebar_counter(at) == "1 dari 11 terisi"
+    assert patient_counter(at) == "1 dari 11 terisi"
     assert len(llm.extract_inputs) == 2
 
 
@@ -262,14 +269,15 @@ def open_alur(at: AppTest) -> AppTest:
 def test_alur_sistem_diagram_tabel_dan_kesesuaian():
     at = open_alur(start())
     dot = at.get("graphviz_chart")[0].proto.spec
-    for name in ("chat_intake", "general_answer", "ask_missing", "chat_response"):
+    for name in ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "chat_response"):
         assert f"chat_{name} [" in dot
     for name in ("intake", "cleaning", "classification", "triage", "recommendation", "report"):
         assert f"sup_{name} [" in dot
     assert "cluster_run_supermen" in dot
     assert markdown_with(at, "sm-legend") and "Agen Prediksi" in markdown_with(at, "sm-legend")[0]
     table = at.table[0].value
-    assert len(table) == 11
+    assert len(table) == 12
+    assert "out_of_scope" in list(table["Node"])
     assert list(table.columns) == ["Node", "Graph", "Agen", "Tugas", "Membaca", "Menulis"]
     fit = "\n".join(m.value for m in at.markdown)
     for phrase in ("LangGraph dan LangChain", "Minimal 3 agen", "Random Forest", "Satu agen satu tugas",
@@ -310,6 +318,28 @@ def test_alur_sistem_langkah_demi_langkah_p001():
 def test_tombol_lihat_alur_sistem_membuka_halaman(fake_llm):
     fake_llm()
     at = start()
-    sidebar_button(at, "Lihat alur sistem").click().run()
+    patient_button(at, "Lihat alur sistem").click().run()
     assert not at.exception
     assert any(s.value == "Alur sistem multi-agen" for s in at.subheader)
+
+
+# ---------- pertanyaan di luar cakupan ----------
+
+@needs_model
+@pytest.mark.parametrize("question", ["Siapa presiden Indonesia", "Makan apa hari ini"])
+def test_pertanyaan_di_luar_cakupan_ditolak_di_web(fake_llm, question):
+    llm = fake_llm(extraction("pertanyaan_umum", "di_luar_cakupan"))
+    at = send(start(), question)
+    last = [m for m in at.chat_message if m.name == "assistant"][-1]
+    assert last.markdown[0].value == chat_graph.OUT_OF_SCOPE_MESSAGE
+    assert llm.reply_inputs == []  # out_of_scope tidak memanggil LLM
+    path = markdown_with(at, "sm-path")[-1]
+    assert ">out_of_scope<" in path and ">general_answer<" not in path
+    assert len(at.metric) == 0
+    # Teks menyebut "Cek risiko pasien": tombolnya tersedia di bawah balasan.
+    oos = [b for b in at.button if b.key and b.key.startswith("oos_")]
+    assert [b.label for b in oos] == ["Cek risiko pasien"]
+    llm.extractions.append(extraction(**P001_PART1))
+    oos[0].click().run()
+    assert not at.exception
+    assert patient_counter(at) == "9 dari 11 terisi"
