@@ -1,0 +1,32 @@
+.at { font-family: "Plus Jakarta Sans", var(--st-font, sans-serif); color: #1D2A33; }
+.at-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 0.78rem; }
+.at-badge {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+  background: #E8F3F1; color: #0F6E6A; font-weight: 700; white-space: nowrap;
+}
+.at-dot { width: 7px; height: 7px; border-radius: 50%; background: #0F6E6A; animation: at-pulse 1.2s infinite; }
+.at.paused .at-dot { animation: none; background: #D9822B; }
+.at.paused .at-badge { background: #FCEBD9; color: #A2561A; }
+.at-label { color: #5B6870; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-box {
+  position: relative; min-height: 54px; box-sizing: border-box; padding: 14px 52px 14px 18px;
+  border: 1px solid #D8D3C8; border-radius: 12px; background: #F1EFE9; font-size: 0.95rem; line-height: 1.4;
+  cursor: not-allowed;
+}
+.at-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.at-text.hint { color: #7D868B; }
+.at-caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 1px; vertical-align: -2px; background: #0F6E6A; animation: at-blink 0.9s steps(1) infinite; }
+.at.idle .at-caret { display: none; }
+.at-send {
+  position: absolute; right: 12px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px;
+  border-radius: 8px; display: flex; align-items: center; justify-content: center; color: #9AA3A9; background: #E4E0D7;
+  transition: background 0.2s, color 0.2s;
+}
+.at-send svg { width: 15px; height: 15px; }
+.at.ready .at-send { background: #0F6E6A; color: #FFFFFF; }
+@keyframes at-blink { 50% { opacity: 0; } }
+@keyframes at-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .at-caret, .at-dot { animation: none; } }
+
+/* Menunggu jeda Groq / batas pemakaian: label oranye. */
+.at.holding .at-label { color: #9A5B13; font-weight: 600; }

@@ -164,6 +164,61 @@ def test_kategori_populasi_sesuai_ambang_triage(population):
         assert patient["path"].count("simulation") == patient["simulation_rounds"] <= 2
 
 
+# ---------- rumah sakit hidup ----------
+
+def test_ringkasan_akhir_rumah_sakit_hidup_sama_dengan_population_eval(population):
+    patients, metrics = population
+    official = json.loads((ROOT / "models" / "population_eval.json").read_text(encoding="utf-8"))
+    loop = official["loop_keyakinan"]
+    live = world_trace.live_population(patients)
+    summary = live["summary"]
+    assert summary["patients"] == loop["patients"] == 60
+    assert summary["entered_simulation"] == loop["entered_simulation"] == 27
+    assert summary["looped"] == metrics["looped"] == 27
+    assert summary["simulation_rounds"] == loop["simulation_rounds"]
+    assert summary["confidence"] == loop["confidence"]
+    assert round(summary["accuracy"], 4) == round(metrics["accuracy"], 4) == 0.7167
+    # Yang dihitung browser saat pasien terakhir tiba (field per pasien di payload) sama.
+    merged = live["patients"]
+    assert all(p["done"] <= live["total"] for p in merged)
+    scored = [p["correct"] for p in merged if p["correct"] is not None]
+    assert round(sum(scored) / len(scored), 4) == 0.7167
+    assert sum(1 for p in merged if p["looped"]) == 27
+    assert {c: sum(1 for p in merged if p["confidence"] == c) for c in loop["confidence"]} == loop["confidence"]
+    assert {c: sum(1 for p in merged if p["category"] == c) for c in ("LOW", "UNCERTAIN", "HIGH")} == {
+        "LOW": 23, "UNCERTAIN": 22, "HIGH": 15}
+
+
+def test_jadwal_hidup_berjeda_acak_tetapi_deterministik(population):
+    patients, _ = population
+    a = world_trace.population_schedule(patients, seed=world_trace.LIVE_SEED)
+    b = world_trace.population_schedule(patients, seed=world_trace.LIVE_SEED)
+    plain = world_trace.population_schedule(patients)
+    assert a == b                                                        # seed sama -> jadwal sama
+    departs = [p["legs"][0]["depart"] for p in a["plans"]]
+    gaps = [round(y - x, 3) for x, y in zip(departs, departs[1:])]
+    low, high = (world_trace.POP_RELEASE * f for f in world_trace.LIVE_JITTER)
+    assert all(low - 0.002 <= g <= high + 0.002 for g in gaps) and len(set(gaps)) > 10
+    assert [p["legs"][0]["depart"] for p in plain["plans"]][:3] == [0.0, 0.45, 0.9]   # mode validasi tetap
+
+
+def test_pasien_chat_digabung_tanpa_mengubah_angka_populasi(population):
+    patients, _ = population
+    live = world_trace.live_population(patients)
+    before = json.dumps(live, sort_keys=True)
+    focus = world_trace.session_payload(chat_graph_world(), chat_history(), "CHAT-001")
+    empty = world_trace.live_payload(live)
+    merged = world_trace.live_payload(live, focus)
+    assert json.dumps(live, sort_keys=True) == before                    # populasi tidak diubah
+    assert merged["population"] == empty["population"] == live
+    assert merged["population"]["summary"] == world_trace.live_summary(patients)
+    assert empty["focus"] is None and merged["mode"] == "live"
+    assert merged["focus"]["patient"]["id"] == "CHAT-001"
+    assert [e["node"] for e in merged["focus"]["events"]] == [e["node"] for e in focus["events"]]
+    assert merged["turn_key"] == focus["turn_key"] and merged["source"] == "Konsultasi (sesi ini)"
+    assert "patients" not in merged["focus"] and "rooms" not in merged["focus"]
+
+
 def test_payload_populasi(population):
     patients, _ = population
     payload = world_trace.population_payload(world_trace.build_population_graph(), patients)
@@ -553,7 +608,9 @@ def test_konsultasi_dua_kolom_dengan_komponen_denah(monkeypatch):
     assert weights[0] / sum(weights) == pytest.approx(0.4)               # kiri 40%, kanan 60%
     assert len(at.chat_input) == 1
     payload = konsul_payload(at)
-    assert payload["layout"] == "compact" and payload["events"] == []
+    # Tampilan awal tenang: denah kosong (hanya petugas), populasi tidak berjalan.
+    assert payload["mode"] == "single" and payload["layout"] == "compact"
+    assert payload["events"] == [] and "population" not in payload
     assert payload["scroll_chat"] == ".st-key-konsul_chat"
     script = (ROOT / "app_pages" / "konsultasi.py").read_text(encoding="utf-8")
     assert 'render_world(payload, key=WORLD_KEY)' in script
@@ -570,22 +627,25 @@ def test_konsultasi_denah_mengikuti_setiap_balasan_dan_pasien_baru(monkeypatch):
                          extraction(**P001_PART1), extraction(**P001_PART2))
     at.chat_input[0].set_value("Siapa presiden Indonesia").run()
     payload = konsul_payload(at)
-    assert [e["node"] for e in payload["events"]] == ["chat_intake", "out_of_scope"]
-    assert payload["patient"] is None
+    focus = payload
+    assert [e["node"] for e in focus["events"]] == ["chat_intake", "out_of_scope"]
+    assert focus["patient"] is None
 
     at.chat_input[0].set_value("Pasien laki-laki 65 tahun ...").run()
-    payload = konsul_payload(at)
-    assert [e["node"] for e in payload["events"]][-2:] == ["chat_intake", "ask_missing"]
-    assert payload["patient"]["id"] == "CHAT-001" and payload["patient_room"] == "intake"
-    first_key = payload["turn_key"]
+    focus = konsul_payload(at)
+    assert [e["node"] for e in focus["events"]][-2:] == ["chat_intake", "ask_missing"]
+    assert focus["patient"]["id"] == "CHAT-001" and focus["patient_room"] == "intake"
+    first_key = focus["turn_key"]
 
     at.chat_input[0].set_value("CPK 582, trombosit 265 ribu.").run()
     assert not at.exception
     payload = konsul_payload(at)
-    assert payload["patient"]["id"] == "CHAT-001" and payload["turn_key"] != first_key
-    assert payload["path"][-1] == "chat_response" and payload["final_walk"]["to"] == "exit"
-    assert payload["patient"]["category"] == "HIGH"
-    assert "85.72%" in payload["events"][-1]["message"]["text"]
+    focus = payload
+    assert payload["mode"] == "single"
+    assert focus["patient"]["id"] == "CHAT-001" and payload["turn_key"] != first_key
+    assert focus["path"][-1] == "chat_response" and focus["final_walk"]["to"] == "exit"
+    assert focus["patient"]["category"] == "HIGH"
+    assert "85.72%" in focus["events"][-1]["message"]["text"]
 
     at.button(key="new_patient").click().run()
     payload = konsul_payload(at)
@@ -617,14 +677,16 @@ def test_pasien_contoh_diputar_di_panel_kanan(monkeypatch):
     assert any(e["back_edge"] for e in konsul_payload(at)["events"])  # loop keyakinan tampil
     at.button(key="konsul_back").click().run()
     payload = konsul_payload(at)
-    assert payload["events"] == [] and payload["source"] == "Konsultasi (sesi ini)"
+    assert payload["mode"] == "single" and payload["events"] == []
+    assert payload["source"] == "Konsultasi (sesi ini)"
 
 
 def test_populasi_di_panel_kanan_dan_kembali_ke_pasien_ini(monkeypatch):
     at = open_konsultasi(monkeypatch)
     mode = segmented(at, "konsul_map_mode")
-    assert list(mode.options)[:2] == ["Pasien ini", "Populasi"] and mode.value == "Pasien ini"
-    mode.set_value("Populasi").run()
+    assert list(mode.options)[:2] == ["Pasien ini", "Validasi populasi"]
+    assert mode.value == "Pasien ini"
+    mode.set_value("Validasi populasi").run()
     assert not at.exception
     payload = konsul_payload(at)
     assert payload["mode"] == "population" and payload["layout"] == "compact"
@@ -657,7 +719,7 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
     at.chat_input[0].set_value("Pasien laki-laki 65 tahun ...").run()
     assert not [b for b in at.button if b.label == "Putar simulasi pesan ini"]   # belum ada hasil
     at.chat_input[0].set_value("CPK 582, trombosit 265 ribu.").run()
-    segmented(at, "konsul_map_mode").set_value("Populasi").run()
+    segmented(at, "konsul_map_mode").set_value("Validasi populasi").run()
     buttons = [b for b in at.button if b.label == "Putar simulasi pesan ini"]
     assert len(buttons) == 1
     buttons[0].click().run()
@@ -665,6 +727,7 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
     assert len(at.chat_input) == 1 and len(at.session_state.history) == 4     # tetap di Konsultasi
     assert segmented(at, "konsul_map_mode").value == "Pasien ini"
     payload = konsul_payload(at)
+    assert payload["mode"] == "single"                                        # tanpa populasi
     assert payload["source"] == "Putar ulang: CHAT-001" and payload["turn_key"] == "ulang-1"
     assert payload["autoplay"] is True and payload["start_at"] == 0.0 and payload["replay"]["matches"]
     assert payload["path"][:2] == ["chat_intake", "ask_missing"] and payload["path"][-1] == "chat_response"
@@ -674,5 +737,19 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
 
     at.chat_input[0].set_value("Apa arti kategori HIGH?").run()               # balasan baru: ikuti chat
     payload = konsul_payload(at)
-    assert payload["source"] == "Konsultasi (sesi ini)"
+    assert payload["mode"] == "single" and payload["source"] == "Konsultasi (sesi ini)"
     assert [e["node"] for e in payload["events"]] == ["chat_intake", "general_answer"]
+
+
+def test_komponen_rumah_sakit_hidup_mengingat_jam_dan_memakai_satu_raf():
+    js = (ROOT / "components" / "hospital_world" / "world.js").read_text(encoding="utf-8")
+    live = js[js.index("function mountLive"):]
+    live = live[:live.index("\nexport default")]
+    assert "sessionStorage" in js and "saveLive(storeKey" in live            # jam tidak reset saat rerun
+    assert "live_epoch" in live                                                # epoch baru = jam dari nol
+    assert 'setTriggerValue("done"' in live and "existing.update(data)" in js  # aba-aba demo, jeda tanpa bangun ulang
+    assert live.count("requestAnimationFrame(frame)") == 2                    # satu loop: mulai + lanjut
+    assert "Mulai ulang" in js and "st.popT = 0" in live                       # hanya tombol ini yang me-reset
+    assert "POP_SLOW" in live and "spot.show" in live                          # populasi melambat, pasien disorot
+    assert js.count('href: "#hw-patient-stand"') == 1                         # satu sprite <use> untuk semua pasien
+    assert "fetch(" not in js and "http" not in js.replace("http://www.w3.org/2000/svg", "")

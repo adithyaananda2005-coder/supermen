@@ -5,10 +5,15 @@ memutar perjalanan pesan setiap balasan baru. Layar sempit (< 1000 px): chat di 
 denah di bawah.
 
 Panel kanan punya dua mode di atas denah:
-- "Pasien ini" (bawaan): tersinkron dengan chat. Bisa juga memutar ulang satu balasan
-  (tombol "Putar simulasi pesan ini") atau pasien contoh (menu "Pasien contoh").
-- "Populasi": 60 pasien data uji (atau 299 dengan peringatan) berjalan dan mengantre,
-  lalu divalidasi terhadap DEATH_EVENT asli.
+- "Pasien ini" (bawaan): denah tenang, tersinkron dengan chat. Bisa juga memutar ulang
+  satu balasan (tombol "Putar simulasi pesan ini") atau pasien contoh (menu "Pasien contoh").
+- "Validasi populasi": 60 pasien data uji (atau 299 dengan peringatan) berjalan dan
+  mengantre, lalu divalidasi terhadap DEATH_EVENT asli.
+Tombol "Simulasi otomatis" menjalankan demo (auto_demo.py): satu pasien, satu masalah,
+bergantian. Kolom kiri mengetik dan mengirim pesan ke graph supermen_chat asli; denah
+hanya berisi petugas dan pasien yang sedang diproses. Setelah 5 kasus contoh dan
+penutup, pasien dataset terus berdatangan (tanpa batas). "Kembali ke awal" menghentikan
+demo dan mengosongkan chat.
 
 Semua logika chatbot ada di chat_graph.build_chat_graph; file ini hanya tampilan.
 Angka dan kategori di kartu hasil serta baris data pasien dibaca dari state graph,
@@ -18,24 +23,37 @@ dilewati graph (deterministik, tanpa LLM).
 import html
 import json
 import os
+import time
 import uuid
+from collections.abc import Mapping
 
 import pandas as pd
 
 import streamlit as st
 from langgraph.checkpoint.memory import InMemorySaver
 
+import auto_demo
 import chat_graph
 import webui
 import world_trace
 from agent_messages import format_transcript
+from components.auto_typer import render_typer
 from components.hospital_world import render_world
 from nodes import cleaning
 from schema import FEATURES
 
 ALUR_PAGE = "app_pages/alur_sistem.py"
 # Panel kanan: mode denah dan pemutaran khusus (ulang balasan / pasien contoh).
-MAP_MODES = ["Pasien ini", "Populasi"]
+# "Pasien ini" (bawaan) tenang: hanya memutar perjalanan pasien dari chat. Rumah sakit
+# hidup (60 pasien data uji berjalan terus) tampil selama Simulasi otomatis.
+MAP_MODES = ["Pasien ini", "Validasi populasi"]
+TYPER_KEY = "konsul_typer"
+SPEED_KEY = "auto_speed"
+NO_LLM_KEY = "auto_no_llm"
+SPEED_LABELS = {1: "1×", 2: "2×", 4: "4×"}
+SESSION_CACHE = 64     # denah per giliran: demo tanpa batas tidak boleh menumpuk cache
+RETRY_ERRORS = ("RateLimitError", "APIConnectionError", "APITimeoutError", "ConnectError",
+                "ConnectTimeout", "ReadTimeout", "ConnectionError", "TimeoutError")
 MODE_KEY = "konsul_map_mode"
 OVERRIDE_KEY = "konsul_map_override"
 POPULATIONS = {"60 pasien (data uji)": 60, "299 pasien (semua data)": 299}
@@ -106,9 +124,128 @@ CHECK_SVG = (
 
 
 def new_thread() -> None:
+    old = st.session_state.get("thread_id")
+    graph = st.session_state.get("graph")
+    if old and graph is not None and getattr(graph, "checkpointer", None) is not None:
+        # Percakapan lama tidak dipakai lagi; demo tanpa batas tidak boleh menumpuk memori.
+        graph.checkpointer.delete_thread(old)
     st.session_state.thread_id = str(uuid.uuid4())
     st.session_state.history = []
     clear_override()
+
+
+# ---------- demo otomatis ----------
+
+def start_auto() -> None:
+    """Simulasi otomatis: chat kosong, denah tenang, pasien 1 mulai diketik."""
+    new_thread()
+    auto_demo.start(st.session_state, dataset_rows())
+    st.session_state[MODE_KEY] = MAP_MODES[0]
+    st.session_state[SPEED_KEY] = SPEED_LABELS[1]
+    st.session_state[NO_LLM_KEY] = False
+
+
+def reset_all() -> None:
+    """Kembali ke awal: hentikan demo, kosongkan chat, denah kembali ke tampilan awal."""
+    auto_demo.stop(st.session_state)
+    new_thread()
+    st.session_state[MODE_KEY] = MAP_MODES[0]
+
+
+def toggle_auto_pause() -> None:
+    auto_demo.toggle_pause(st.session_state)
+
+
+def change_speed() -> None:
+    label = st.session_state.get(SPEED_KEY) or SPEED_LABELS[1]
+    speed = next((v for v, text in SPEED_LABELS.items() if text == label), 1)
+    auto_demo.set_speed(st.session_state, speed)
+
+
+def change_no_llm() -> None:
+    auto_demo.set_no_llm(st.session_state, bool(st.session_state.get(NO_LLM_KEY)), dataset_rows())
+
+
+def _trigger(key: str, name: str):
+    component = st.session_state.get(key)
+    value = getattr(component, name, None)
+    if value is None and isinstance(component, Mapping):
+        value = component.get(name)
+    return value
+
+
+def on_typer_sent() -> None:
+    st.session_state[auto_demo.SIGNAL_KEY] = ("sent", _trigger(TYPER_KEY, "sent"))
+
+
+def on_world_done() -> None:
+    st.session_state[auto_demo.SIGNAL_KEY] = ("done", _trigger(WORLD_KEY, "done"))
+
+
+def process_auto_signal() -> None:
+    """Aba-aba dari browser (atau tes): kirim pesan langkah ini, atau lanjut ke langkah berikutnya."""
+    signal = st.session_state.pop(auto_demo.SIGNAL_KEY, None)
+    if not signal:
+        return
+    send = auto_demo.handle_signal(st.session_state, *signal, dataset_rows())
+    if send is None:
+        return
+    if send.new_patient:
+        new_thread()          # seperti menekan "Pasien baru": chat kosong, pasien baru
+    if send.step.direct:
+        st.session_state.pending_direct = {"raw": dict(send.step.raw), "case": send.case}
+    else:
+        st.session_state.pending = send.step.text
+
+
+@st.cache_data(show_spinner=False)
+def dataset_rows() -> list[dict]:
+    """299 pasien UCI (indeks asli, 11 atribut, DEATH_EVENT) untuk pasien demo tanpa batas."""
+    data = world_trace.load_dataset()
+    rows = []
+    for index, row in data.iterrows():
+        raw = world_trace.row_to_raw(row)
+        rows.append({**raw, "index": int(index), "DEATH_EVENT": int(row["DEATH_EVENT"])})
+    return rows
+
+
+def run_direct(raw: dict, case) -> tuple[dict, dict]:
+    """Tanpa LLM: data pasien dataset langsung ke graph supermen (loop), tanpa chatbot.
+
+    Angka dan kategori tetap dari model; tidak ada panggilan Groq.
+    """
+    patient_id = f"DATA-{case.dataset_index:03d}"
+    user = {"id": uuid.uuid4().hex, "role": "user", "direct": True,
+            "content": auto_demo.attribute_summary(raw)}
+    entry = {"id": uuid.uuid4().hex, "role": "assistant", "path": ["run_supermen"], "direct": True,
+             "collected": dict(raw),
+             "content": "Hasil langsung dari graph supermen (tanpa chatbot, tanpa penjelasan LLM)."}
+    try:
+        trace = world_trace.trace_patient(single_graph(), {"patient_id": patient_id, "raw_input": dict(raw)})
+    except Exception as exc:  # graph lokal; tidak diharapkan gagal
+        return user, {**entry, "error": f"Graph gagal memproses pasien ({type(exc).__name__})."}
+    final = trace["final"]
+    entry["result"] = {
+        "patient_id": patient_id, "risk_category": final.get("risk_category"),
+        "probability_rf": final.get("probability_rf"), "imputed_fields": final.get("imputed_fields") or [],
+        "recommendation": final.get("recommendation"), "report": final.get("report"),
+        "supermen_path": trace["path"],
+    }
+    return user, entry
+
+
+def turn_outcome(entry: dict, case) -> dict | None:
+    """Ringkasan pasien dari denah giliran ini (keyakinan ikut dari jejak graph asli)."""
+    result = entry.get("result")
+    if not result:
+        return None
+    focus = session_world(world_history(st.session_state.history), next_patient_id(graph_values()))
+    return auto_demo.outcome_of(case, focus.get("patient"), result.get("supermen_path") or [],
+                                result.get("imputed_fields") or [])
+
+
+def next_patient_id(values: dict) -> str:
+    return f"CHAT-{int(values.get('patient_count') or 0) + 1:03d}"
 
 
 @st.cache_resource
@@ -116,7 +253,7 @@ def chat_supermen_graph():
     return world_trace.build_chat_supermen_graph()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, max_entries=SESSION_CACHE)
 def session_world(history_json: str, next_patient_id: str) -> dict:
     return world_trace.session_payload(chat_supermen_graph(), json.loads(history_json), next_patient_id)
 
@@ -141,11 +278,16 @@ def example_world(label: str) -> dict:
     return world_trace.single_payload(single_graph(), world_trace.example_cases()[label])
 
 
-@st.cache_data(show_spinner="Menjalankan graph untuk setiap pasien...")
-def population_run(size: int) -> tuple[dict, dict]:
+@st.cache_data(show_spinner="Menyiapkan rumah sakit: menjalankan graph asli untuk setiap pasien (sekali per server)...")
+def population_patients(size: int) -> list[dict]:
     data = world_trace.load_dataset()
     cases = world_trace.test_split(data) if size == 60 else data
-    patients = world_trace.run_population(population_graph(), cases)
+    return world_trace.run_population(population_graph(), cases)
+
+
+@st.cache_data(show_spinner=False)
+def population_run(size: int) -> tuple[dict, dict]:
+    patients = population_patients(size)
     return world_trace.population_payload(population_graph(), patients), world_trace.population_metrics(patients)
 
 
@@ -212,9 +354,12 @@ def run_turn(text: str) -> dict:
     except FileNotFoundError:
         return {**entry, "error": model_missing_message()}
     except Exception as exc:  # jaringan, batas pemakaian Groq, dll.
+        name = type(exc).__name__
+        retry_later = name in RETRY_ERRORS or getattr(exc, "status_code", None) == 429
         return {
             **entry,
-            "error": f"Gagal mendapatkan jawaban ({type(exc).__name__}). Coba kirim ulang sebentar lagi.",
+            "error": f"Gagal mendapatkan jawaban ({name}). Coba kirim ulang sebentar lagi.",
+            "retry_later": retry_later,
         }
 
     values = graph_values()
@@ -376,6 +521,7 @@ def render_assistant(entry: dict) -> None:
                 icon=":material/play_circle:",
                 key=f"replay_{entry['id']}",
                 help="Putar ulang perjalanan pesan ini antaragen di denah sebelah kanan.",
+                disabled=auto_demo.running(st.session_state),
                 on_click=play_replay,
                 args=(entry["id"],),
             )
@@ -425,7 +571,11 @@ def render_entry(entry: dict) -> None:
         with st.chat_message("user", avatar=USER_AVATAR):
             # Kunci umsg_ dipakai CSS untuk gelembung rata kanan.
             with st.container(key=f"umsg_{entry['id']}"):
-                st.markdown(entry["content"])
+                if entry.get("direct"):
+                    st.markdown("**Data pasien dikirim langsung ke sistem (tanpa chatbot)**")
+                    st.caption(entry["content"])
+                else:
+                    st.markdown(entry["content"])
     else:
         with st.chat_message("assistant", avatar=str(webui.LOGO_PATH)):
             render_assistant(entry)
@@ -481,6 +631,7 @@ def render_patient_row(values: dict) -> None:
             on_click=new_thread,
             type="primary",
             key="new_patient",
+            disabled=auto_demo.running(st.session_state),
             help="Memulai percakapan baru, mengosongkan data pasien, dan mengosongkan denah.",
         )
         if st.button(":material/account_tree:", key="see_flow", help="Lihat alur sistem"):
@@ -492,14 +643,21 @@ def render_map_bar() -> str:
     if st.session_state.get(MODE_KEY) not in MAP_MODES:
         st.session_state[MODE_KEY] = MAP_MODES[0]
     override = st.session_state.get(OVERRIDE_KEY)
+    demo = auto_demo.running(st.session_state)
     with st.container(horizontal=True, vertical_alignment="center", gap="small", key="konsul_map_bar"):
+        if demo:
+            # Selama demo denah selalu "Pasien ini" (satu pasien); bilah berisi kendali demo.
+            render_demo_buttons(demo)
+            return MAP_MODES[0]
         mode = st.segmented_control(
-            "Mode denah", MAP_MODES, key=MODE_KEY, label_visibility="collapsed",
-            help="Pasien ini: tersinkron dengan chat. Populasi: pasien data uji berjalan dan mengantre.",
+            "Mode denah", MAP_MODES, key=MODE_KEY, label_visibility="collapsed", disabled=demo,
+            help="Pasien ini: perjalanan pasien dari chat. Validasi populasi: hasil terhadap "
+                 "DEATH_EVENT asli, termasuk pilihan 299 pasien.",
         )
         mode = mode or MAP_MODES[0]
         if mode == MAP_MODES[0]:
-            with st.popover("Pasien contoh", icon=":material/patient_list:", key="konsul_examples"):
+            with st.popover("Pasien contoh", icon=":material/patient_list:", key="konsul_examples",
+                            disabled=demo):
                 st.caption("Putar pasien contoh di denah (graph loop, tanpa LLM).")
                 for label in world_trace.example_cases():
                     st.button(label, key=f"example_{label}", width="stretch",
@@ -512,7 +670,34 @@ def render_map_bar() -> str:
                 st.session_state[POPULATION_KEY] = next(iter(POPULATIONS))
             st.segmented_control("Ukuran populasi", list(POPULATIONS), key=POPULATION_KEY,
                                  label_visibility="collapsed")
+        render_demo_buttons(demo)
     return mode
+
+
+def render_demo_buttons(demo: bool) -> None:
+    """Simulasi otomatis (atau Jeda/Lanjut selama demo) dan Kembali ke awal."""
+    auto = auto_demo.current(st.session_state)
+    if demo:
+        paused = auto["paused"]
+        st.button("Lanjutkan demo" if paused else "Jeda demo",
+                  icon=":material/play_arrow:" if paused else ":material/pause:",
+                  key="auto_pause", on_click=toggle_auto_pause,
+                  help="Menjeda atau melanjutkan chat otomatis dan denah bersamaan.")
+        if st.session_state.get(SPEED_KEY) not in SPEED_LABELS.values():
+            st.session_state[SPEED_KEY] = SPEED_LABELS[auto["speed"]]
+        st.segmented_control("Kecepatan demo", list(SPEED_LABELS.values()), key=SPEED_KEY,
+                             label_visibility="collapsed", on_change=change_speed,
+                             help="Kecepatan animasi denah dan pengetik. Jeda antarpanggilan Groq tetap berlaku.")
+        st.toggle("Tanpa LLM (hemat Groq)", key=NO_LLM_KEY, on_change=change_no_llm,
+                  help="Hanya untuk pasien dataset: data dikirim langsung ke graph supermen tanpa "
+                       "chatbot. Angka dan kategori tetap dari model. Kasus contoh selalu lewat chatbot.")
+    else:
+        st.button("Simulasi otomatis", icon=":material/play_circle:", key="auto_start", type="primary",
+                  on_click=start_auto,
+                  help="Demo otomatis: satu pasien, satu masalah, bergantian. Chat mengetik dan "
+                       "mengirim pesan ke chatbot asli; setelah 5 kasus contoh, pasien dataset terus datang.")
+    st.button("Kembali ke awal", icon=":material/restart_alt:", key="auto_reset", on_click=reset_all,
+              help="Hentikan demo, kosongkan chat, dan kembalikan denah ke tampilan awal.")
 
 
 def render_patient_map(values: dict) -> None:
@@ -531,11 +716,18 @@ def render_patient_map(values: dict) -> None:
                           source=f"Pasien contoh: {case['patient_id']}")
         note = f"{case['note']} {EXAMPLE_NOTE}"
     else:
-        next_id = f"CHAT-{int(values.get('patient_count') or 0) + 1:03d}"
-        payload = session_world(world_history(st.session_state.history), next_id)
+        focus = session_world(world_history(st.session_state.history), next_patient_id(values))
+        auto = auto_demo.current(st.session_state)
+        if auto_demo.active(st.session_state):
+            # Demo: denah tenang yang sama, satu pasien aktif, ditambah aba-aba "done",
+            # jeda/kecepatan, dan barisan pasien yang sudah keluar di Pintu Keluar.
+            render_demo_card(auto)
+            payload = {**focus, "demo": {**auto_demo.map_overlay(st.session_state), "epoch": auto["epoch"]}}
+        else:
+            payload = focus     # tampilan awal: denah tenang, hanya pasien dari chat
         note = None
     st.session_state["konsul_world_payload"] = payload
-    render_world(payload, key=WORLD_KEY)
+    render_world(payload, key=WORLD_KEY, on_done=on_world_done)
     if note:
         st.caption(note)
         with st.expander("Transkrip pesan", icon=":material/description:"):
@@ -599,6 +791,57 @@ def render_population() -> None:
         )
 
 
+def render_demo_notice() -> None:
+    auto = auto_demo.current(st.session_state)
+    if auto and auto.get("notice"):
+        icon = ":material/hourglass_top:" if auto.get("hold_s") else ":material/info:"
+        st.warning(auto["notice"], icon=icon)
+
+
+def summary_text(summary: dict) -> str:
+    parts = [f"**{summary['category'] or '-'}**"]
+    if summary.get("probability") is not None:
+        parts.append(f"{summary['probability']:.2%}")
+    parts.append(f"keyakinan {summary.get('confidence') or '-'}")
+    parts.append(f"{summary['rounds']} putaran simulasi")
+    if summary.get("repairs"):
+        parts.append(f"{summary['repairs']} repair")
+    if summary.get("imputed"):
+        parts.append(f"{summary['imputed']} diimputasi")
+    if summary.get("correct") is not None:
+        parts.append("sesuai DEATH_EVENT" if summary["correct"] else "tidak sesuai DEATH_EVENT")
+    return " · ".join(parts)
+
+
+def render_demo_card(auto: dict) -> None:
+    """Kartu kasus di atas denah, ringkasan pasien sebelumnya, dan strip kumulatif."""
+    case = auto["current"]
+    with st.container(key="demo_card", border=True):
+        if case.patient:
+            problem = case.problem
+            if case.dataset_index is not None and auto.get("outcome"):
+                problem += f" · masalah terdeteksi: {auto_demo.problem_of(auto['outcome'])}"
+            elif case.dataset_index is None:
+                problem = f"Masalah: {problem}"
+            title = f"{case.title} · {problem}"
+        else:
+            title = f"{case.title} · {case.problem}"
+        if auto_demo.in_dataset(auto) and auto["case"] == len(auto_demo.FIXED) and auto["step"] == 0 \
+                and auto["phase"] == "typing":
+            title = "Kasus contoh selesai. Lanjut pasien dataset tanpa batas · " + title
+        st.markdown(f"**{title}**")
+        last = auto.get("last_summary")
+        if last and auto["step"] == 0 and auto["phase"] in ("typing", "waiting"):
+            st.caption(f"Selesai: {last['title']} ({last['label']}) · " + summary_text(last))
+        stats = auto["stats"]
+        cats = " ".join(f"{k} {v}" for k, v in sorted(stats["categories"].items())) or "-"
+        conf = " ".join(f"{'tanpa' if k == '-' else k} {v}" for k, v in sorted(stats["confidence"].items())) or "-"
+        acc = f"{stats['correct'] / stats['scored']:.4f} ({stats['correct']}/{stats['scored']})" \
+            if stats["scored"] else "-"
+        st.caption(f"Sejak demo dimulai: diproses **{stats['processed']}** · masuk loop **{stats['looped']}** · "
+                   f"kategori {cats} · keyakinan {conf} · akurasi pasien dataset {acc}")
+
+
 def render_map(values: dict) -> None:
     if render_map_bar() == MAP_MODES[0]:
         render_patient_map(values)
@@ -620,6 +863,8 @@ def main() -> None:
         st.stop()
 
     init_session()
+    process_auto_signal()
+    demo = auto_demo.running(st.session_state)
 
     with st.container(key="konsul_cols"):
         left, right = st.columns([2, 3], gap="medium")
@@ -627,7 +872,15 @@ def main() -> None:
     with left:
         patient_row = st.container(key="konsul_patient_slot")
         chat = st.container(key="konsul_chat")
-        typed = st.chat_input(PLACEHOLDER, key="konsul_input")
+        if demo:
+            # Kotak ketik terkunci: pengetik demo mengetik dan mengirim pesan skrip sendiri.
+            typed = None
+            with st.container(key="konsul_typer_slot"):
+                render_typer(auto_demo.typer_data(st.session_state, now=time.time()), key=TYPER_KEY,
+                             on_sent=on_typer_sent)
+        else:
+            typed = st.chat_input(PLACEHOLDER, key="konsul_input")
+        render_demo_notice()
         st.caption(chat_graph.DISCLAIMER)
 
     with chat:
@@ -639,7 +892,18 @@ def main() -> None:
             render_entry(entry)
 
         text = typed or st.session_state.pop("pending", None)
-        if text:
+        direct = st.session_state.pop("pending_direct", None)
+        demo_turn = False
+        if direct:
+            welcome.empty()
+            user_entry, entry = run_direct(direct["raw"], direct["case"])
+            st.session_state.history += [user_entry, entry]
+            render_entry(user_entry)
+            render_entry(entry)
+            demo_turn = auto_demo.waiting(st.session_state)
+            auto_demo.record_turn(st.session_state, entry, dataset_rows(),
+                                  outcome=turn_outcome(entry, direct["case"]), now=time.time())
+        elif text:
             welcome.empty()
             clear_override()  # balasan baru: denah kembali mengikuti chat
             st.session_state[MODE_KEY] = MAP_MODES[0]
@@ -651,6 +915,24 @@ def main() -> None:
                     entry = run_turn(text)
                 render_assistant(entry)
             st.session_state.history.append(entry)
+            if auto_demo.waiting(st.session_state) and entry.get("error") and not entry.get("retry_later"):
+                # Demo otomatis: coba ulang sekali, lalu lanjut ke langkah berikutnya (tidak macet).
+                with st.chat_message("assistant", avatar=str(webui.LOGO_PATH)):
+                    st.info("Balasan gagal. Demo mencoba ulang sekali...", icon=":material/refresh:")
+                    with st.spinner(THINKING):
+                        entry = run_turn(text)
+                    render_assistant(entry)
+                st.session_state.history.append(entry)
+            demo_turn = auto_demo.waiting(st.session_state)
+            if demo_turn:
+                auto = auto_demo.current(st.session_state)
+                status = auto_demo.record_turn(st.session_state, entry, dataset_rows(),
+                                               outcome=turn_outcome(entry, auto["current"]), now=time.time())
+                if status == "retry_later":
+                    # Batas Groq / jaringan: pesan ini dikirim ulang setelah menunggu,
+                    # gelembung gagal dibuang agar pasien tidak tercatat dua kali.
+                    st.session_state.history = [e for e in st.session_state.history
+                                                if e["id"] not in (user_entry["id"], entry["id"])]
 
     # Baris data pasien dan denah dibuat terakhir agar menampilkan state setelah giliran ini.
     values = graph_values()
@@ -659,6 +941,10 @@ def main() -> None:
     with right:
         with st.container(key="konsul_map"):
             render_map(values)
+    if demo_turn:
+        # Pengetik demo digambar sebelum balasan datang: satu rerun cepat (tanpa LLM)
+        # agar ia menampilkan fase berikutnya (menunggu denah / selesai).
+        st.rerun()
 
 main()
 

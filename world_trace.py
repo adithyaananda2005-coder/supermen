@@ -12,8 +12,12 @@ populasi, dan putar ulang Konsultasi (graph yang sama dengan sub-graph supermen_
 from __future__ import annotations
 
 import copy
+import hashlib
 import html
+import json
 import math
+import random
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -114,6 +118,13 @@ TAIL = 0.4
 POP_RELEASE = 0.45
 POP_SERVICE = 0.6
 WALK_SPEED = 430.0  # satuan denah per detik
+
+# Rumah sakit hidup (Konsultasi): populasi yang sama dilepas dengan jeda acak kecil
+# (seed tetap, jadi jadwalnya sama di setiap sesi), hasil akhir tampil LIVE_HOLD detik,
+# lalu populasi diulang dari awal di browser.
+LIVE_SEED = 42
+LIVE_JITTER = (0.5, 1.5)   # pengali jeda antarpasien
+LIVE_HOLD = 6.0
 
 Point = tuple[float, float]
 
@@ -650,6 +661,76 @@ def run_population(graph, cases: pd.DataFrame) -> list[dict[str, Any]]:
     return patients
 
 
+def _correct(patient: Mapping[str, Any], threshold: float = 0.5) -> bool | None:
+    """Prediksi ambang 0.5 sama dengan DEATH_EVENT asli? None jika tidak diprediksi (REVIEW)."""
+    p = patient.get("probability")
+    return None if p is None else (p >= threshold) == bool(patient["truth"])
+
+
+def live_summary(patients: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Ringkasan akhir rumah sakit hidup: angka yang sama dengan yang dihitung browser
+    ketika pasien terakhir tiba di pintu keluar (dan dengan evaluasi resmi)."""
+    scored = [c for c in (_correct(p) for p in patients) if c is not None]
+    rounds = Counter(str(int(p.get("simulation_rounds") or 0)) for p in patients)
+    return {
+        "patients": len(patients),
+        "looped": sum(1 for p in patients if p["looped"]),
+        "entered_simulation": sum(1 for p in patients if int(p.get("simulation_rounds") or 0) > 0),
+        "simulation_rounds": dict(sorted(rounds.items())),
+        "categories": dict(Counter(str(p["category"]) for p in patients)),
+        "confidence": dict(Counter(p["confidence"] for p in patients if p.get("confidence"))),
+        "scored": len(scored),
+        "correct": sum(scored),
+        "accuracy": sum(scored) / len(scored) if scored else None,
+    }
+
+
+def live_population(patients: list[dict[str, Any]]) -> dict[str, Any]:
+    """Bagian populasi dari rumah sakit hidup: jadwal berjeda acak + data untuk penghitung live.
+
+    `key` mengenali populasi ini di browser (sessionStorage), sehingga jam populasi
+    berlanjut ketika Streamlit rerun atau komponen dipasang ulang.
+    """
+    schedule = population_schedule(patients, seed=LIVE_SEED)
+    merged = [{**p, **plan, "correct": _correct(p)} for p, plan in zip(patients, schedule["plans"])]
+    digest = hashlib.sha1(json.dumps([[p["id"], p["done"], p["category"]] for p in merged]).encode())
+    return {
+        "patients": merged,
+        "routes": schedule["routes"],
+        "total": schedule["total"],
+        "service": POP_SERVICE,
+        "hold": LIVE_HOLD,
+        "key": digest.hexdigest()[:12],
+        "summary": live_summary(patients),
+    }
+
+
+# Bagian payload satu pasien yang dipakai sebagai pasien sorotan di rumah sakit hidup.
+FOCUS_KEYS = ("patient", "events", "path", "final_walk", "loops", "patient_room", "total",
+              "start_at", "autoplay", "turn_key", "turns", "supermen_path")
+
+
+def live_payload(population: Mapping[str, Any], focus: Mapping[str, Any] | None = None,
+                 **extra) -> dict[str, Any]:
+    """Rumah sakit hidup: populasi berulang di latar + pasien chat yang disorot.
+
+    Populasi tidak disalin ulang dan tidak dihitung ulang: data pasien chat hanya
+    ditambahkan di `focus`, jadi angka populasi tidak berubah oleh chat.
+    """
+    focus_part = {k: focus[k] for k in FOCUS_KEYS if k in focus} if focus else None
+    return {
+        **_world("live"),
+        "population": population,
+        "focus": focus_part,
+        "layout": "compact",
+        "stub_nodes": [],
+        "source": (focus or {}).get("source", "Rumah sakit hidup"),
+        "scroll_chat": (focus or {}).get("scroll_chat"),
+        "turn_key": focus_part["turn_key"] if focus_part and "turn_key" in focus_part else None,
+        **extra,
+    }
+
+
 def population_metrics(patients: list[dict[str, Any]], threshold: float = 0.5) -> dict[str, Any]:
     """Validasi terhadap DEATH_EVENT asli: metrik ambang 0.5 dan kalibrasi per kategori."""
     scored = [p for p in patients if p["probability"] is not None]
@@ -683,18 +764,25 @@ def population_metrics(patients: list[dict[str, Any]], threshold: float = 0.5) -
     }
 
 
-def population_schedule(patients: list[dict[str, Any]]) -> dict[str, Any]:
+def population_schedule(patients: list[dict[str, Any]], seed: int | None = None) -> dict[str, Any]:
     """Jadwal antrean deterministik: lepas dari lobi bergiliran, satu pasien per ruangan.
 
     Untuk setiap pasien: kapan meninggalkan lobi, kapan tiba/mulai/selesai di setiap
     ruangan pada jalurnya, kapan bajunya berganti warna (setelah kategori ditetapkan),
-    dan urutan tibanya di pintu keluar.
+    dan urutan tibanya di pintu keluar. Dengan `seed`, jeda antarpasien diacak kecil
+    (LIVE_JITTER) tetapi tetap sama untuk seed yang sama.
     """
     free: dict[str, float] = {}
     routes: dict[str, list[Point]] = {}
     plans = []
+    rng = random.Random(seed) if seed is not None else None
+    released = 0.0
     for i, patient in enumerate(patients):
-        t = i * POP_RELEASE
+        if rng is None:
+            t = i * POP_RELEASE
+        else:
+            released += POP_RELEASE * rng.uniform(*LIVE_JITTER) if i else 0.0
+            t = released
         previous = "entry"
         legs = []
         for node in patient["path"]:

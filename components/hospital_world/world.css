@@ -171,3 +171,44 @@
 @media (prefers-reduced-motion: reduce) {
   .ekg-line { animation: none; stroke-dasharray: none; }
 }
+
+/* ---------- rumah sakit hidup (populasi berulang + pasien chat disorot) ---------- */
+.hw-live[hidden] { display: none; }
+.hw-live {
+  display: flex; flex-wrap: nowrap; gap: 6px; align-items: center; overflow: hidden;
+  font-size: 0.72rem; color: #33434B;
+}
+.hw-cell {
+  display: inline-flex; align-items: baseline; gap: 5px;
+  padding: 3px 8px; border-radius: 7px; background: #F6F4EF; border: 1px solid #ECE8DF;
+}
+.hw-cell.muted { background: transparent; border-style: dashed; }
+.hw-cell-label { font-size: 0.66rem; color: #6B777E; white-space: nowrap; }
+.hw-cell-value { font-size: 0.82rem; font-weight: 700; color: #12333A; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hw-cat { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; }
+.hw-cat:last-child { margin-right: 0; }
+.hw-cat i { display: inline-block; width: 9px; height: 9px; border-radius: 3px; }
+.hw-live.done .hw-cell { border-color: #0F6E6A; background: #E8F3F1; }
+.hw.live.compact { grid-template-rows: auto auto auto; }
+.hw.live.compact .hw-stage { max-height: calc(100vh - 424px); justify-self: center; width: 100%; }
+.pop-layer { transition: opacity 0.4s; }
+.hw.focusing .pop-layer { opacity: 0.5; }
+.hw-veil { fill: rgba(16, 32, 38, 0.22); opacity: 0; transition: opacity 0.4s; pointer-events: none; }
+.hw-veil.on { opacity: 1; }
+.focus-halo {
+  fill: rgba(47, 109, 181, 0.18); stroke: #2F6DB5; stroke-width: 2.4;
+  transform-box: fill-box; transform-origin: center; animation: hw-halo 1.4s ease-in-out infinite;
+}
+@keyframes hw-halo { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.35); opacity: 0.55; } }
+.patient-id.focus rect { fill: #2F6DB5; stroke: #1F4F86; }
+.patient-id.focus text { fill: #FFFFFF; }
+@media (prefers-reduced-motion: reduce) {
+  .focus-halo { animation: none; }
+}
+
+/* Demo otomatis: pasien yang selesai keluar dari denah lalu berdiri di barisan Pintu Keluar. */
+.hw .people-layer { transition: opacity 0.6s ease; }
+.hw.demo-left .people-layer { opacity: 0; }
+.hw .exit-tag { font-size: 8.5px; font-weight: 700; fill: #3C4A52; }
+.hw .exit-tag.cat { font-size: 7px; font-weight: 600; fill: #66737A; }
+.hw .exit-figure { filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.08)); }

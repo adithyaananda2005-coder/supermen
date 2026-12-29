@@ -5,7 +5,7 @@ inline (tanpa build, tanpa CDN, tanpa iframe). Komponen hanya memutar timeline
 yang disusun world_trace.py dari jejak eksekusi graph asli.
 """
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import streamlit as st
 
@@ -18,6 +18,15 @@ JS = (_DIR / "world.js").read_text(encoding="utf-8")
 _WORLD = st.components.v2.component("supermen_hospital_world", html=HTML, css=CSS, js=JS)
 
 
-def render_world(payload: dict[str, Any], *, key: str = "hospital_world"):
-    """Tampilkan dunia simulasi untuk payload dari world_trace (mode single/population)."""
-    return _WORLD(key=key, data=payload, height="content")
+def _ignore() -> None:
+    return None
+
+
+def render_world(payload: dict[str, Any], *, key: str = "hospital_world",
+                 on_done: Callable[[], None] | None = None):
+    """Tampilkan dunia simulasi untuk payload dari world_trace (single/population/live).
+
+    on_done: dipanggil saat denah memicu trigger `done` (perjalanan pasien chat di
+    rumah sakit hidup selesai diputar; dipakai demo otomatis).
+    """
+    return _WORLD(key=key, data=payload, height="content", on_done_change=on_done or _ignore)
