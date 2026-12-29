@@ -115,6 +115,12 @@ CSS = """
 .sm-step-role { display: inline-block; font-size: 0.78rem; font-weight: 600; padding: 0.1rem 0.55rem; border-radius: 999px; border: 1.5px solid; margin-bottom: 0.5rem; }
 .sm-fields { font-size: 0.82rem; color: #5B6870; margin: 0.4rem 0 0.5rem; line-height: 1.7; }
 .sm-fields code { font-size: 0.78rem; }
+.sm-msg { font-size: 0.86rem; color: #1D2A33; background: #FAF9F6; border: 1px solid #E8E4DA; border-radius: 4px 12px 12px 12px; padding: 0.35rem 0.6rem; margin: 0.25rem 0 0.35rem; }
+.sm-msg-who { font-size: 0.76rem; color: #5B6870; margin-bottom: 0.1rem; }
+.sm-msg-kind { font-size: 0.68rem; border: 1px solid #C9C3B6; border-radius: 6px; padding: 0 0.35rem; margin-left: 0.25rem; }
+.sm-msg-loop { font-size: 0.68rem; font-weight: 700; color: #9A5B13; background: #FBEBD6; border-radius: 6px; padding: 0 0.35rem; margin-left: 0.25rem; }
+.sm-changed { font-size: 0.8rem; color: #33434B; margin: 0.2rem 0 0.2rem 1rem; padding: 0; }
+.sm-changed code { font-size: 0.76rem; }
 .sm-fit li { margin-bottom: 0.35rem; }
 /* ---------- Konsultasi dua kolom: chat kiri (40%), rumah sakit jantung kanan (60%) ---------- */
 /* Ruang atas dirapatkan agar chat dan denah muat satu layar 1366x768 tanpa menggulir halaman. */
@@ -125,6 +131,19 @@ CSS = """
   overflow-y: auto; overscroll-behavior: contain; padding-right: 6px; scrollbar-width: thin;
 }
 .st-key-konsul_map { position: sticky; top: 3.75rem; }
+/* Demo otomatis: ringkasan kumulatif ringkas di atas denah; header dan ringkasan pasien di chat. */
+.st-key-demo_card { gap: 0.15rem; padding: 0.1rem 0.1rem 0.15rem; }
+.st-key-demo_card [data-testid="stElementContainer"],
+.st-key-demo_card [data-testid="stMarkdownContainer"],
+.st-key-demo_card [data-testid="stCaptionContainer"] { margin: 0 !important; }
+.st-key-demo_card p { font-size: 0.82rem; line-height: 1.3; margin: 0; }
+.st-key-demo_card [data-testid="stCaptionContainer"] p { font-size: 0.74rem; }
+/* Demo: setiap pasien diberi pemisah dan header "Pasien ke-N · kondisi · masalah". */
+[class*="st-key-demo_done_"], .st-key-demo_header { border-top: 1px dashed #CFC8BA; padding-top: 0.45rem; }
+[class*="st-key-demo_done_"] > div > [data-testid="stElementContainer"]:first-child p,
+.st-key-demo_header p { font-size: 0.92rem; color: #12333A; }
+.sm-mini-card { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; font-size: 0.86rem; color: #33434B; }
+.sm-mini-card .sm-pill { font-size: 0.78rem; padding: 0.15rem 0.6rem; }
 .sm-count { font-size: 0.84rem; color: #33434B; line-height: 1.25; min-width: 7.5rem; }
 .sm-count b { color: #12333A; display: block; }
 .sm-mini { height: 5px; border-radius: 3px; background: #E7E3DA; margin-top: 4px; overflow: hidden; }
@@ -176,10 +195,15 @@ def render_header() -> None:
 
 @st.cache_resource
 def structure_graphs():
-    """Graph asli untuk membaca struktur diagram (tanpa LLM dan tanpa menjalankan pasien)."""
-    from graph import build_graph
+    """Graph asli untuk membaca struktur diagram (tanpa LLM dan tanpa menjalankan pasien).
 
-    return chat_graph.build_chat_graph(), build_graph(allow_missing=True)
+    Graph supermen versi loop (11 node, 3 loop): objek yang sama dengan yang dibaca
+    LangSmith Studio (graph.graph), dibuat dengan build_graph(loops=True) seperti yang
+    dipakai sub-graph chat (chat_graph.py) dan main.py.
+    """
+    from graph import graph as supermen_loop
+
+    return chat_graph.build_chat_graph(), supermen_loop
 
 
 def flow_chart(*, highlight=None, active=None, compact=False, alt: str) -> None:

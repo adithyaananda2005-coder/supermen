@@ -49,6 +49,16 @@ def send(at: AppTest, text: str) -> AppTest:
     return at
 
 
+def map_done(at: AppTest) -> AppTest:
+    """Denah: pasien sampai Pintu Keluar (trigger "done" komponen pesan antaragen di browser)."""
+    held = at.session_state["konsul_hold"]
+    assert held, "kartu hasil seharusnya masih ditahan"
+    at.session_state["konsul_hold"] = None
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
 # Baris data pasien di atas chat (pengganti sidebar): label tombol -> kunci.
 PATIENT_ROW_KEYS = {"Pasien baru": "new_patient", "Lihat alur sistem": "see_flow"}
 
@@ -153,6 +163,11 @@ def test_p001_dua_pesan_menampilkan_kartu_hasil_dari_state(fake_llm):
     assert rows.count("sm-row empty") == 2  # CPK dan trombosit belum
 
     send(at, "CPK 582, trombosit 265 ribu.")
+    # Kartu hasil dan balasan akhir menunggu pasien keluar dari denah.
+    assert len(at.metric) == 0 and not markdown_with(at, "sm-pill")
+    assert any("Menunggu pasien selesai di denah" in c.value for c in at.caption)
+    map_done(at)
+    assert not any("Menunggu pasien selesai di denah" in c.value for c in at.caption)
     assert len(at.metric) == 1
     assert at.metric[0].value == format_probability(expected["probability_rf"]) == "85.72%"
     pill = markdown_with(at, "sm-pill")[-1]
@@ -187,7 +202,7 @@ def test_p001_dua_pesan_menampilkan_kartu_hasil_dari_state(fake_llm):
 @needs_model
 def test_review_menampilkan_kartu_abu_abu(fake_llm):
     fake_llm(extraction(**{**P001_RAW, "ejection_fraction": 150}))
-    at = send(start(), "data P001 dengan EF 150%")
+    at = map_done(send(start(), "data P001 dengan EF 150%"))
     assert at.metric[0].value == "Tidak dihitung"
     pill = markdown_with(at, "sm-pill")[-1]
     assert "REVIEW" in pill and "#5F6B73" in pill
@@ -266,52 +281,98 @@ def open_alur(at: AppTest) -> AppTest:
     return at
 
 
+def page_text(at: AppTest) -> str:
+    return "\n".join([m.value for m in at.markdown] + [c.value for c in at.caption])
+
+
 def test_alur_sistem_diagram_tabel_dan_kesesuaian():
     at = open_alur(start())
     dot = at.get("graphviz_chart")[0].proto.spec
+    # 17 node: 6 chatbot (run_supermen = kotak sub-graph) + 11 node inti graph supermen versi loop.
     for name in ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "chat_response"):
         assert f"chat_{name} [" in dot
-    for name in ("intake", "cleaning", "classification", "triage", "recommendation", "report"):
-        assert f"sup_{name} [" in dot
-    assert "cluster_run_supermen" in dot
-    assert markdown_with(at, "sm-legend") and "Agen Prediksi" in markdown_with(at, "sm-legend")[0]
+    assert "cluster_run_supermen" in dot and "graph supermen (11 node)" in dot
+    for name in ("intake", "repair", "cleaning", "classification", "triage", "evaluator", "simulation",
+                 "recommendation", "report", "reviewer", "safe_report"):
+        assert f"sup_{name} [" in dot, name
+    for src, dst, label in (("repair", "intake", "perbaikan data"), ("simulation", "triage", "uji ulang"),
+                            ("reviewer", "report", "revisi laporan")):
+        assert re.search(rf'sup_{src} -> sup_{dst} \[label=" {label} ", style="dashed", color="#D9822B"', dot)
+    for label in ("valid", "tidak valid", "perlu repair", "yakin", "perlu simulasi", "lolos", "gagal"):
+        assert f'label=" {label} "' in dot, label
+    legend = markdown_with(at, "sm-legend")[0]
+    for agent in ("Agen Prediksi", "Agen Perbaikan Data", "Agen Evaluator", "Agen Simulasi", "Agen Peninjau",
+                  "Agen Laporan Aman", "loop umpan balik"):
+        assert agent in legend
     table = at.table[0].value
-    assert len(table) == 12
-    assert "out_of_scope" in list(table["Node"])
-    assert list(table.columns) == ["Node", "Graph", "Agen", "Tugas", "Membaca", "Menulis"]
-    fit = "\n".join(m.value for m in at.markdown)
-    for phrase in ("LangGraph dan LangChain", "Minimal 3 agen", "Random Forest", "Satu agen satu tugas",
-                   "Dataset UCI"):
-        assert phrase in fit
+    assert len(table) == 17
+    assert list(table.columns) == ["Node", "Graph", "Agen", "Tugas", "Membaca", "Menulis", "Loop", "Pemilik"]
+    assert set(table["Pemilik"]) == {"Adithya", "Niken", "Devina"}
+    assert {"out_of_scope", "repair", "simulation", "safe_report"} <= set(table["Node"])
+    text = page_text(at)
+    for phrase in ("LangGraph dan LangChain", "Minimal 3 agen", "17 node", "11 node inti", "6 node chatbot",
+                   "Random Forest", "Satu agen satu tugas", "3 loop umpan balik", "maks 1x", "maks 2x",
+                   "recursion_limit` 30", "LangSmith Studio", "simulasi rumah", "Simile", "DEATH_EVENT",
+                   "60 pasien data uji", "299 pasien", "Dataset UCI"):
+        assert phrase in text, phrase
+    for old in ("enam agen", "graph supermen 6 node", "supermen (6 node)", "5 peran", "6 node sebagai"):
+        assert old not in text, old
     assert any(s.value == "Kesesuaian dengan instruksi tugas besar" for s in at.subheader)
 
 
-@needs_model
-def test_alur_sistem_langkah_demi_langkah_p001():
-    at = open_alur(start())
-    at.segmented_control(key="flow_mode").set_value("Langkah demi langkah").run()
+def scenario_nodes(at: AppTest, label: str) -> list[str]:
+    """Pilih skenario lalu tekan Berikutnya sampai habis; kembalikan node tiap langkah."""
+    at.segmented_control(key="flow_scenario").set_value(label).run()
+    assert not at.exception, at.exception
     assert at.button(key="step_prev").disabled
-    card = markdown_with(at, "sm-step-title")[0]
-    assert ">chat_intake<" in card and "Pesan 1" in card
-
     nodes = []
-    for _ in range(11):
+    while True:
         card = markdown_with(at, "sm-step-title")[0]
         nodes.append(re.search(r'sm-step-title">([a-z_]+)<', card).group(1))
-        if not at.button(key="step_next").disabled:
-            at.button(key="step_next").click().run()
-    assert nodes == ["chat_intake", "ask_missing", "chat_intake", "run_supermen", "intake", "cleaning",
-                     "classification", "triage", "recommendation", "report", "chat_response"]
-    assert at.button(key="step_next").disabled  # langkah terakhir
-    dot = at.get("graphviz_chart")[0].proto.spec
-    assert re.search(r"^\s*chat_chat_response \[.*penwidth=4.0", dot, re.M)
+        if at.button(key="step_next").disabled:
+            return nodes
+        at.button(key="step_next").click().run()
 
-    at.button(key="step_prev").click().run()  # mundur ke report
-    assert ">report<" in markdown_with(at, "sm-step-title")[0]
-    # Angka di penjelasan berasal dari menjalankan graph asli untuk P001.
-    at.session_state.flow_step = 6
+
+@needs_model
+def test_alur_sistem_langkah_demi_langkah_empat_skenario():
+    import world_trace
+    from graph import graph
+
+    at = open_alur(start())
+    at.segmented_control(key="flow_mode").set_value("Langkah demi langkah").run()
+    assert list(at.segmented_control(key="flow_scenario").options) == [
+        "a. P001 lengkap", "b. Dekat ambang UJI-282", "c. EF 0,2 (repair)", "d. EF 150 (REVIEW)"]
+
+    a = scenario_nodes(at, "a. P001 lengkap")
+    assert a == ["intake", "cleaning", "classification", "triage", "evaluator", "recommendation", "report",
+                 "reviewer"]
+    assert any("HIGH 85.72%" in c.value and "keyakinan TINGGI" in c.value for c in at.caption)
+
+    b = scenario_nodes(at, "b. Dekat ambang UJI-282")
+    case = world_trace.example_cases()["Pasien dekat ambang (data uji indeks 282)"]
+    expected = world_trace.trace_patient(graph, {"patient_id": case["patient_id"], "raw_input": case["raw_input"]})
+    assert b == expected["path"] and b.count("simulation") == 2           # dihitung dari graph asli
+    # Mundur ke simulasi putaran 2: node aktif disorot, pesan antaragen berlabel putaran 2.
+    second = [i for i, n in enumerate(b) if n == "simulation"][1]
+    at.session_state["flow_step"] = second
     at.run()
-    assert "85.72%" in markdown_with(at, "sm-step-title")[0]
+    card = markdown_with(at, "sm-step-title")[0]
+    assert ">simulation<" in card and "↺ putaran 2" in card and "putaran 2" in card.split("sm-step-title")[0]
+    dot = at.get("graphviz_chart")[0].proto.spec
+    assert re.search(r"^\s*sup_simulation \[.*penwidth=4.0", dot, re.M)
+    assert re.search(r'sup_simulation -> sup_triage \[[^\]]*penwidth=2.6', dot)   # loop disorot
+
+    c = scenario_nodes(at, "c. EF 0,2 (repair)")
+    assert c[:3] == ["intake", "repair", "intake"] and "classification" in c
+    at.session_state["flow_step"] = 1                                     # langkah repair
+    at.run()
+    card = markdown_with(at, "sm-step-title")[0]
+    assert ">repair<" in card and "repair_log" in card and "Agen Perbaikan Data" in card
+
+    d = scenario_nodes(at, "d. EF 150 (REVIEW)")
+    assert "classification" not in d and d[:2] == ["intake", "recommendation"]
+    assert any("hasil REVIEW" in cap.value for cap in at.caption)
 
 
 @needs_model

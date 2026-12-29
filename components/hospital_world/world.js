@@ -641,8 +641,10 @@ function singleMode(ctx, opts = {}) {
   const mailInfos = events.map((e) => polyInfo(e.message.route));
 
   // Panel percakapan: semua butir dibuat sekali, ditampilkan satu per satu.
-  const log = root.querySelector(".hw-log");
-  const typing = root.querySelector(".hw-typing");
+  // Pesan antaragen tampil di kolom chat (components/agent_log). Daftar di sini tidak
+  // dipasang ke halaman; hanya dipakai untuk menghitung langkah yang sudah tampil.
+  const log = document.createElement("ol");
+  const typing = document.createElement("div");
   log.replaceChildren();
   const api = {};
   if (!events.length) {
@@ -915,11 +917,7 @@ function populationMode(ctx, opts = {}) {
 
   const summary = root.querySelector(".hw-summary");
   const strip = root.querySelector(".hw-live");
-  if (!live) {
-    root.querySelector(".hw-side-title").textContent = "Ringkasan populasi";
-    root.querySelector(".hw-log").hidden = true;
-    summary.hidden = false;
-  }
+  if (!live) summary.hidden = false;
   const api = {};
   let lastSummary = "";
   let lastStatus = "";
@@ -1346,7 +1344,7 @@ export default function (component) {
   const existing = instances.get(parentElement);
   if (existing && existing.signature === signature) {
     if (existing.update) existing.update(data);
-    return;
+    return existing.cleanup;   // Streamlit memakai cleanup dari run terakhir saat unmount
   }
   if (existing) existing.cleanup();
 
@@ -1357,20 +1355,8 @@ export default function (component) {
   root.querySelector(".hw-live").hidden = data.mode !== "live";
   root.querySelector('[data-act="reset"]').textContent = data.mode === "live" ? "Mulai ulang" : "Ulang";
   // Sisa mode sebelumnya dibersihkan.
-  root.querySelector(".hw-log").hidden = false;
   root.querySelector(".hw-summary").hidden = true;
-  root.querySelector(".hw-side-title").textContent = "Percakapan agen";
-  root.querySelector(".hw-typing").hidden = true;
-  root.querySelector(".hw-source").textContent = data.source || "";
-  const kinds = root.querySelector(".hw-kinds");
-  kinds.replaceChildren();
-  if (data.mode === "single") {
-    for (const [kind, label] of Object.entries(data.colors.kind_label)) {
-      const span = html("span", "", kinds);
-      html("i", "", span).style.background = data.colors.kind[kind];
-      span.appendChild(document.createTextNode(label));
-    }
-  }
+  root.querySelector(".hw-map").setAttribute("aria-description", data.source || "");
 
   if (data.mode === "live") {
     const { cleanup, update } = mountLive(root, data, component.setTriggerValue);
@@ -1393,8 +1379,15 @@ export default function (component) {
   const speed = root.querySelector(".hw-speed");
   speed.value = "1";
 
+  function announce() {
+    // Posisi denah untuk log agen di chat: pesan muncul satu per satu mengikuti langkah.
+    if (!data.turn_key) return;
+    window.__supermenHw = { key: data.turn_key, t: state.t };
+    window.dispatchEvent(new CustomEvent("supermen-hw", { detail: window.__supermenHw }));
+  }
   function draw() {
     world.render(state.t);
+    announce();
     scrub.value = String(Math.round((state.t / world.total) * 1000));
     play.textContent = state.playing ? "Jeda" : state.t >= world.total ? "Putar lagi" : "Putar";
   }
@@ -1476,7 +1469,20 @@ export default function (component) {
     state.playing = false;
     cancelAnimationFrame(state.raf);
   };
+  // Klik pesan agen di chat: lompat ke langkah itu (hanya untuk giliran yang sedang tampil).
+  const onSeek = (ev) => {
+    if (!ev.detail || ev.detail.key !== data.turn_key) return;
+    setPlaying(false);
+    seek(ev.detail.t);
+    // Demo otomatis: setelah lompat tetap berjalan, agar aba-aba "done" tetap terkirim.
+    if (demo && !demo.paused) setPlaying(true);
+  };
+  window.addEventListener("supermen-hw-seek", onSeek);
+  const cleanupAll = () => {
+    cleanup();
+    window.removeEventListener("supermen-hw-seek", onSeek);
+  };
   const update = (next) => { if (demo && next.demo) applyDemo(next.demo); };
-  instances.set(parentElement, { signature, cleanup, update });
-  return cleanup;
+  instances.set(parentElement, { signature, cleanup: cleanupAll, update });
+  return cleanupAll;
 }

@@ -4,12 +4,16 @@ Node dan edge DIAMBIL dari objek graph asli (compiled.get_graph().nodes / edges)
 bukan digambar manual, sehingga diagram selalu sesuai kode. File ini hanya
 menambahkan warna per peran agen, label edge bersyarat, dan teks penjelasan.
 
-Dua lapis: graph "supermen_chat" (chat_graph.py), dan di dalam kotak
-run_supermen graph "supermen" 6 node (graph.py).
+Dua lapis: graph "supermen_chat" (6 node, chat_graph.py), dan di dalam kotak
+run_supermen graph "supermen" versi loop (11 node, 3 loop umpan balik, graph.py).
+Edge balik loop (repair -> intake, simulation -> triage, reviewer -> report)
+digambar oranye putus-putus dengan labelnya.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from schema import MAX_REPAIR_ROUNDS, MAX_REVIEW_ROUNDS, MAX_SIM_ROUNDS
 
 START, END = "__start__", "__end__"
 SUBGRAPH_NODE = "run_supermen"  # node supermen_chat yang menjalankan graph supermen
@@ -32,68 +36,118 @@ ROLES = {
     "prediksi": Role("Agen Prediksi", "Random Forest", "#0F6E6A", "#0A4744", "#FFFFFF"),
     "keputusan": Role("Agen Keputusan", "ambang + rekomendasi", "#FBF1D6", "#9A6B00", "#3D2C00"),
     "pelapor": Role("Agen Pelapor", "LangChain PromptTemplate", "#EFEBE3", "#6B5E4B", "#2E271D"),
+    "perbaikan": Role("Agen Perbaikan Data", "aturan satuan", "#FCEBDD", "#B5651D", "#4A2608"),
+    "evaluator": Role("Agen Evaluator", "margin + suara pohon", "#ECE8F6", "#6A5A9E", "#2C2346"),
+    "simulasi": Role("Agen Simulasi", "uji gangguan nilai", "#F5E6F0", "#9A4C7E", "#3F1E33"),
+    "peninjau": Role("Agen Peninjau", "cek laporan vs State", "#E6F1E5", "#4C7A4A", "#1F331E"),
+    "laporan_aman": Role("Agen Laporan Aman", "laporan cadangan", "#F8E4E2", "#A2483F", "#42201C"),
+}
+
+# Loop umpan balik graph supermen: edge balik -> (label, keterangan batas untuk tabel).
+LOOP_COLOR = "#D9822B"
+BACK_EDGES = {
+    ("repair", "intake"): "perbaikan data",
+    ("simulation", "triage"): "uji ulang",
+    ("reviewer", "report"): "revisi laporan",
+}
+LOOP_OF = {
+    "intake": f"perbaikan data (maks {MAX_REPAIR_ROUNDS}x)",
+    "repair": f"perbaikan data (maks {MAX_REPAIR_ROUNDS}x)",
+    "triage": f"uji ulang (maks {MAX_SIM_ROUNDS}x)",
+    "evaluator": f"uji ulang (maks {MAX_SIM_ROUNDS}x)",
+    "simulation": f"uji ulang (maks {MAX_SIM_ROUNDS}x)",
+    "report": f"revisi laporan (maks {MAX_REVIEW_ROUNDS}x)",
+    "reviewer": f"revisi laporan (maks {MAX_REVIEW_ROUNDS}x)",
+    "safe_report": f"setelah {MAX_REVIEW_ROUNDS}x revisi gagal",
 }
 
 # Satu node satu tugas. Field State yang dibaca/ditulis sesuai kode node.
 NODE_INFO: dict[str, dict] = {
     # Lapis 1: supermen_chat (Adithya)
-    "chat_intake": dict(
+    "chat_intake": dict(owner="Adithya",
         role="percakapan", layer=CHAT,
         task="Membaca pesan, menentukan jenis dan topiknya, serta mengekstrak atribut pasien dengan LLM (structured output).",
         reads=["messages", "collected_input", "missing_asked"],
         writes=["message_kind", "question_topic", "collected_input"]),
-    "general_answer": dict(
+    "general_answer": dict(owner="Adithya",
         role="percakapan", layer=CHAT,
         task="Menjawab pertanyaan tentang Supermen dengan LLM, hanya dari fakta sistem.",
         reads=["messages", "collected_input"], writes=["messages"]),
-    "out_of_scope": dict(
+    "out_of_scope": dict(owner="Adithya",
         role="penjaga", layer=CHAT,
         task="Menolak pertanyaan di luar cakupan (pengetahuan umum, diet, obat) dengan teks tetap, tanpa LLM.",
         reads=["message_kind", "question_topic"], writes=["messages"]),
-    "ask_missing": dict(
+    "ask_missing": dict(owner="Adithya",
         role="percakapan", layer=CHAT,
         task="Menanyakan atribut yang belum ada; sisa 1-2 atribut boleh diimputasi.",
         reads=["collected_input", "missing_asked"], writes=["messages", "missing_asked"]),
-    "run_supermen": dict(
+    "run_supermen": dict(owner="Adithya",
         role="percakapan", layer=CHAT,
         task="Menjalankan graph supermen (loop, node asli) sebagai sub-graph dan menyalin hasilnya.",
         reads=["collected_input", "patient_count"],
         writes=["patient_id", "is_valid", "validation_notes", "imputed_fields", "probability_rf",
                 "risk_category", "recommendation", "report", "supermen_path"]),
-    "chat_response": dict(
+    "chat_response": dict(owner="Adithya",
         role="percakapan", layer=CHAT,
         task="Menyusun balasan ramah; angka dan kategori disisipkan kode dari State, bukan LLM.",
         reads=["risk_category", "probability_rf", "recommendation", "validation_notes",
                "imputed_fields", "report", "patient_id"],
         writes=["messages", "collected_input", "missing_asked", "patient_count"]),
-    # Lapis 2: supermen
+    # Lapis 2: supermen versi loop (urutan seperti graph.py)
     "intake": dict(
-        role="validasi", layer=SUP,
-        task="Memeriksa kelengkapan dan rentang nilai 11 atribut (Devina).",
-        reads=["raw_input"],
-        writes=["is_valid", "validation_notes", "imputed_fields", "probability_rf", "risk_category"]),
+        owner="Devina", role="validasi", layer=SUP,
+        task="Memeriksa kelengkapan dan rentang nilai 11 atribut; nilai yang bisa diperbaiki dikirim ke repair.",
+        reads=["raw_input", "repair_attempts"],
+        writes=["is_valid", "validation_notes", "imputed_fields", "repair_hints", "probability_rf",
+                "risk_category", "agent_messages"]),
     "cleaning": dict(
-        role="validasi", layer=SUP,
-        task="Mengisi atribut kosong dengan median data latih dan menyiapkan fitur (Niken).",
-        reads=["is_valid", "raw_input"], writes=["cleaned_input", "imputed_fields"]),
+        owner="Niken", role="validasi", layer=SUP,
+        task="Mengisi atribut kosong dengan median data latih dan menyiapkan fitur untuk model.",
+        reads=["is_valid", "raw_input"], writes=["cleaned_input", "imputed_fields", "agent_messages"]),
     "classification": dict(
-        role="prediksi", layer=SUP,
-        task="Menghitung probabilitas kematian dengan model Random Forest (Niken).",
-        reads=["is_valid", "cleaned_input"], writes=["probability_rf"]),
+        owner="Niken", role="prediksi", layer=SUP,
+        task="Menghitung probabilitas kematian (DEATH_EVENT) dengan model Random Forest.",
+        reads=["is_valid", "cleaned_input"], writes=["probability_rf", "agent_messages"]),
     "triage": dict(
-        role="keputusan", layer=SUP,
-        task="Mengubah probabilitas menjadi kategori: < 30% LOW, > 60% HIGH, sisanya UNCERTAIN (Adithya).",
-        reads=["risk_category", "probability_rf"], writes=["risk_category"]),
+        owner="Adithya", role="keputusan", layer=SUP,
+        task="Mengubah probabilitas menjadi kategori (< 30% LOW, > 60% HIGH, sisanya UNCERTAIN) dan mencatat hasil simulasi.",
+        reads=["probability_rf", "risk_category", "simulation_results", "simulation_round", "decision_history"],
+        writes=["risk_category", "decision_history", "agent_messages"]),
     "recommendation": dict(
-        role="keputusan", layer=SUP,
-        task="Memilih rekomendasi tindak lanjut sesuai kategori risiko (Devina).",
-        reads=["risk_category"], writes=["recommendation"]),
+        owner="Devina", role="keputusan", layer=SUP,
+        task="Memilih rekomendasi tindak lanjut sesuai kategori risiko dan tingkat keyakinan.",
+        reads=["risk_category", "confidence"], writes=["recommendation", "agent_messages"]),
     "report": dict(
-        role="pelapor", layer=SUP,
-        task="Menyusun laporan lengkap dengan PromptTemplate LangChain (Devina).",
+        owner="Devina", role="pelapor", layer=SUP,
+        task="Menyusun laporan dengan PromptTemplate LangChain; merevisinya jika ditolak reviewer.",
         reads=["patient_id", "is_valid", "validation_notes", "imputed_fields", "probability_rf",
-               "risk_category", "recommendation"],
-        writes=["report"]),
+               "risk_category", "recommendation", "confidence", "repair_log", "review_notes"],
+        writes=["report", "iteration_count", "agent_messages"]),
+    "repair": dict(
+        owner="Devina", role="perbaikan", layer=SUP,
+        task="Memperbaiki kesalahan satuan yang jelas (EF pecahan, kreatinin umol/L) lalu kembali ke intake.",
+        reads=["raw_input", "repair_hints", "repair_log"],
+        writes=["raw_input", "repair_log", "repair_attempts", "iteration_count", "agent_messages"]),
+    "evaluator": dict(
+        owner="Niken", role="evaluator", layer=SUP,
+        task="Menilai keyakinan prediksi (jarak ke ambang, suara pohon, hasil simulasi) dan memutuskan perlu simulasi atau tidak.",
+        reads=["probability_rf", "cleaned_input", "imputed_fields", "simulation_results", "simulation_round"],
+        writes=["evaluation", "confidence", "agent_messages"]),
+    "simulation": dict(
+        owner="Niken", role="simulasi", layer=SUP,
+        task="Menguji ketahanan prediksi dengan skenario gangguan kecil pada nilai pasien, lalu kembali ke triage.",
+        reads=["probability_rf", "raw_input", "simulation_round"],
+        writes=["simulation_results", "simulation_round", "iteration_count", "agent_messages"]),
+    "reviewer": dict(
+        owner="Devina", role="peninjau", layer=SUP,
+        task="Mencocokkan laporan dengan State (ID, kategori, probabilitas, penafian); gagal berarti minta revisi.",
+        reads=["report", "patient_id", "risk_category", "probability_rf", "confidence", "repair_log"],
+        writes=["review_passed", "review_notes", "review_round", "final_status", "agent_messages"]),
+    "safe_report": dict(
+        owner="Devina", role="laporan_aman", layer=SUP,
+        task="Menyusun laporan minimal langsung dari State bila laporan tetap gagal setelah batas revisi.",
+        reads=["patient_id", "risk_category", "probability_rf", "decision_history", "review_notes"],
+        writes=["report", "final_status", "agent_messages"]),
 }
 
 # Keterangan edge bersyarat (sumber, tujuan) -> label.
@@ -104,6 +158,12 @@ EDGE_LABELS = {
     ("chat_intake", SUBGRAPH_NODE): "data cukup",
     ("intake", "cleaning"): "valid",
     ("intake", "recommendation"): "tidak valid",
+    ("intake", "repair"): "perlu repair",
+    ("evaluator", "recommendation"): "yakin",
+    ("evaluator", "simulation"): "perlu simulasi",
+    ("reviewer", END): "lolos",
+    ("reviewer", "safe_report"): "gagal",
+    **BACK_EDGES,
 }
 
 FADED = Role("", "", "#F4F2EE", "#DCD7CC", "#B5AFA4")
@@ -242,13 +302,20 @@ def build_dot(
             f'color="{border}", penwidth={pen}];'
         )
 
-    def emit_edge(src: str, dst: str, label: str | None, conditional: bool, on: bool, extra: str = "") -> None:
+    def emit_edge(src: str, dst: str, label: str | None, conditional: bool, on: bool, extra: str = "",
+                  back: bool = False) -> None:
         attrs = []
         if label:
             attrs.append(f'label=" {label} "')
-        if conditional:
+        if conditional or back:
             attrs.append('style="dashed"')
-        if use_focus:
+        if back:
+            # Edge balik loop: oranye, tidak ikut menentukan peringkat agar alur maju tetap lurus.
+            faded = use_focus and not on
+            color = EDGE_OFF if faded else LOOP_COLOR
+            attrs += [f'color="{color}"', f'fontcolor="{"#C9C3B6" if faded else "#B35F12"}"',
+                      f"penwidth={2.6 if use_focus and on else 1.8}", "constraint=false"]
+        elif use_focus:
             attrs.append(f'color="{EDGE_ON if on else EDGE_OFF}"')
             attrs.append(f'fontcolor="{"#0F6E6A" if on else "#C9C3B6"}"')
             if on:
@@ -283,7 +350,7 @@ def build_dot(
         emit_edge(a, b, EDGE_LABELS.get((src, dst)), conditional, edge_on(a, b))
     for src, dst, conditional in sup_edges:
         a, b = node_id(SUP, src), node_id(SUP, dst)
-        emit_edge(a, b, EDGE_LABELS.get((src, dst)), conditional, edge_on(a, b))
+        emit_edge(a, b, EDGE_LABELS.get((src, dst)), conditional, edge_on(a, b), back=(src, dst) in BACK_EDGES)
 
     lines.append("}")
     return "\n".join(lines)
@@ -306,6 +373,8 @@ def node_rows(chat_compiled, supermen_compiled) -> list[dict]:
                 "Tugas": info["task"],
                 "Membaca": ", ".join(info["reads"]),
                 "Menulis": ", ".join(info["writes"]),
+                "Loop": LOOP_OF.get(name, "—") if graph_name == "supermen" else "—",   # "-" saja dibaca markdown sebagai butir daftar
+                "Pemilik": info["owner"],
             })
     return rows
 
@@ -319,5 +388,9 @@ def legend_html() -> str:
         )
     items.append(
         '<span class="sm-legend-item"><i class="sm-legend-dash"></i><span>edge bersyarat</span></span>'
+    )
+    items.append(
+        f'<span class="sm-legend-item"><i class="sm-legend-dash" style="border-top-color:{LOOP_COLOR}"></i>'
+        "<span>loop umpan balik</span></span>"
     )
     return f'<div class="sm-legend">{"".join(items)}</div>'

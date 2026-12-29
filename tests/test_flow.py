@@ -16,6 +16,10 @@ needs_model = pytest.mark.skipif(
     not (ROOT / "models" / "rf_bundle.joblib").exists(), reason="Model belum dilatih (train_model.py)."
 )
 SIX = ["intake", "cleaning", "classification", "triage", "recommendation", "report"]
+ELEVEN = [*SIX, "repair", "evaluator", "simulation", "reviewer", "safe_report"]
+CHAT_SIX = ["chat_intake", "general_answer", "out_of_scope", "ask_missing", "run_supermen", "chat_response"]
+BACK = {("repair", "intake"): "perbaikan data", ("simulation", "triage"): "uji ulang",
+        ("reviewer", "report"): "revisi laporan"}
 INVALID_PATH = ["intake", "recommendation", "report"]
 # Sub-graph chat memakai graph loop asli: P001 tegas (keyakinan TINGGI) tanpa simulasi,
 # laporan langsung lolos reviewer.
@@ -26,7 +30,10 @@ CHAT_INVALID_PATH = [*INVALID_PATH, "reviewer"]
 
 @pytest.fixture(scope="module")
 def graphs():
-    return build_chat_graph(), build_graph(allow_missing=True)
+    """Graph yang sama dengan halaman Alur Sistem: supermen_chat + supermen versi loop."""
+    import webui
+
+    return webui.structure_graphs()
 
 
 def node_fills(dot: str) -> dict[str, str]:
@@ -46,7 +53,9 @@ def test_semua_node_kedua_graph_ada_di_dot(graphs):
     dot = build_dot(chat_g, sup_g)
     chat_nodes, _ = graph_structure(chat_g)
     sup_nodes, _ = graph_structure(sup_g)
-    assert set(sup_nodes) == {START, END, *SIX}
+    assert set(sup_nodes) == {START, END, *ELEVEN}            # graph loop, bukan versi 6 node
+    assert set(chat_nodes) == {START, END, *CHAT_SIX}
+    assert "graph supermen (11 node)" in dot
     for name in sup_nodes:
         assert re.search(rf"^\s*{dot_id(SUP, name)} \[", dot, re.M), name
     for name in chat_nodes:
@@ -63,9 +72,18 @@ def test_semua_edge_graph_asli_ada_di_dot_dengan_label_bersyarat(graphs):
     for src, dst, conditional in sup_edges:
         line = re.search(rf"^\s*{dot_id(SUP, src)} -> {dot_id(SUP, dst)} \[(.*)\];$", dot, re.M)
         assert line, (src, dst)
-        assert ("dashed" in line.group(1)) == conditional
-    assert re.search(r"sup_intake -> sup_cleaning \[label=\" valid \"", dot)
-    assert re.search(r"sup_intake -> sup_recommendation \[label=\" tidak valid \"", dot)
+        assert ("dashed" in line.group(1)) == (conditional or (src, dst) in BACK)
+    assert {(a, b) for a, b, _ in sup_edges} >= set(BACK)
+    for (src, dst), label in BACK.items():          # edge balik loop: oranye, putus-putus, berlabel
+        line = re.search(rf"^\s*{dot_id(SUP, src)} -> {dot_id(SUP, dst)} \[(.*)\];$", dot, re.M).group(1)
+        assert f'label=" {label} "' in line and 'style="dashed"' in line
+        assert f'color="{flow_diagram.LOOP_COLOR}"' in line and "constraint=false" in line
+    labels = {("intake", "cleaning"): "valid", ("intake", "recommendation"): "tidak valid",
+              ("intake", "repair"): "perlu repair", ("evaluator", "recommendation"): "yakin",
+              ("evaluator", "simulation"): "perlu simulasi", ("reviewer", END): "lolos",
+              ("reviewer", "safe_report"): "gagal"}
+    for (src, dst), label in labels.items():
+        assert re.search(rf'{dot_id(SUP, src)} -> {dot_id(SUP, dst)} \[label=" {label} "', dot), label
 
     _, chat_edges = graph_structure(chat_g)
     for src, dst, _ in chat_edges:
@@ -104,16 +122,26 @@ def test_diagram_mengikuti_kode_bukan_gambar_manual(graphs):
 
 def test_semua_node_punya_peran_dan_penjelasan(graphs):
     rows = flow_diagram.node_rows(*graphs)
-    assert [r["Node"] for r in rows] == [
-        "chat_intake", "general_answer", "out_of_scope", "ask_missing", "run_supermen", "chat_response", *SIX
-    ]
+    assert len(rows) == 17
+    assert [r["Node"] for r in rows[:6]] == CHAT_SIX and {r["Node"] for r in rows[6:]} == set(ELEVEN)
     assert {r["Agen"] for r in rows} == {role.name for role in flow_diagram.ROLES.values()}
     assert next(r for r in rows if r["Node"] == "classification")["Agen"] == "Agen Prediksi"
-    assert all(r["Tugas"] and r["Membaca"] and r["Menulis"] for r in rows)
+    for node, agent in (("repair", "Agen Perbaikan Data"), ("evaluator", "Agen Evaluator"),
+                        ("simulation", "Agen Simulasi"), ("reviewer", "Agen Peninjau"),
+                        ("safe_report", "Agen Laporan Aman")):
+        assert next(r for r in rows if r["Node"] == node)["Agen"] == agent
+    assert all(r["Tugas"] and r["Membaca"] and r["Menulis"] and r["Pemilik"] for r in rows)
+    owners = {r["Node"]: r["Pemilik"] for r in rows}
+    assert {owners[n] for n in CHAT_SIX} == {"Adithya"} and owners["triage"] == "Adithya"
+    assert {owners[n] for n in ("cleaning", "classification", "evaluator", "simulation")} == {"Niken"}
+    assert {owners[n] for n in ("intake", "repair", "recommendation", "report", "reviewer")} == {"Devina"}
+    loops = {r["Node"]: r["Loop"] for r in rows}
+    assert loops["simulation"] == "uji ulang (maks 2x)" and loops["repair"] == "perbaikan data (maks 1x)"
+    assert loops["reviewer"] == "revisi laporan (maks 2x)" and loops["classification"] == "—" and loops["chat_intake"] == "—"
 
 
 def test_sorotan_jalur_review_menyamarkan_node_yang_tidak_dilewati(graphs):
-    dot = build_dot(*graphs, highlight=["chat_intake", "run_supermen", *INVALID_PATH, "chat_response"])
+    dot = build_dot(*graphs, highlight=["chat_intake", "run_supermen", *CHAT_INVALID_PATH, "chat_response"])
     fills = node_fills(dot)
     faded = flow_diagram.FADED.fill
     for name in INVALID_PATH:
@@ -128,7 +156,7 @@ def test_sorotan_jalur_review_menyamarkan_node_yang_tidak_dilewati(graphs):
 
 def test_sorotan_edge_mengikuti_urutan_jalur_p001(graphs):
     """P001 lewat intake > cleaning: edge "tidak valid" tidak ikut disorot."""
-    dot = build_dot(*graphs, highlight=["chat_intake", "run_supermen", *SIX, "chat_response"])
+    dot = build_dot(*graphs, highlight=["chat_intake", "run_supermen", *CHAT_P001_PATH, "chat_response"])
     on = set(re.findall(r"^\s*(\w+) -> (\w+) \[[^\]]*penwidth=2.2", dot, re.M))
     assert on == {
         ("chat___start__", "chat_chat_intake"),
@@ -137,9 +165,11 @@ def test_sorotan_edge_mengikuti_urutan_jalur_p001(graphs):
         ("sup_intake", "sup_cleaning"),
         ("sup_cleaning", "sup_classification"),
         ("sup_classification", "sup_triage"),
-        ("sup_triage", "sup_recommendation"),
+        ("sup_triage", "sup_evaluator"),
+        ("sup_evaluator", "sup_recommendation"),
         ("sup_recommendation", "sup_report"),
-        ("sup_report", "sup___end__"),
+        ("sup_report", "sup_reviewer"),
+        ("sup_reviewer", "sup___end__"),
         ("sup___end__", "chat_chat_response"),
         ("chat_chat_response", "chat___end__"),
     }
@@ -181,10 +211,20 @@ def test_stream_menghasilkan_state_akhir_sama_dengan_invoke():
 
 
 @needs_model
-@pytest.mark.parametrize("raw", [P001_RAW, {**P001_RAW, "ejection_fraction": 150}], ids=["p001", "invalid"])
-def test_tabel_field_menulis_sesuai_update_node_asli(raw):
-    """Kolom Menulis di tabel mencakup semua field yang benar-benar ditulis node."""
-    for update in build_graph().stream({"patient_id": "X", "raw_input": dict(raw)}, stream_mode="updates"):
+@pytest.mark.parametrize("loops", [False, True], ids=["linear", "loop"])
+@pytest.mark.parametrize("raw", [P001_RAW, {**P001_RAW, "ejection_fraction": 150},
+                                 {**P001_RAW, "ejection_fraction": 0.2}, "near",
+                                 {**P001_RAW, "ejection_fraction": None, "serum_creatinine": None}],
+                         ids=["p001", "invalid", "repair", "dekat_ambang", "imputasi"])
+def test_tabel_field_menulis_sesuai_update_node_asli(raw, loops):
+    """Kolom Menulis di tabel mencakup semua field yang benar-benar ditulis node (juga node loop)."""
+    import world_trace
+
+    if raw == "near":
+        raw = world_trace.example_cases()["Pasien dekat ambang (data uji indeks 282)"]["raw_input"]
+    stream = build_graph(loops=loops).stream({"patient_id": "X", "raw_input": dict(raw)},
+                                             {"recursion_limit": 30}, stream_mode="updates")
+    for update in stream:
         for name, written in update.items():
             assert set(written or {}) <= set(NODE_INFO[name]["writes"]), name
 

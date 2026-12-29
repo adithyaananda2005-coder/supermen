@@ -1,4 +1,4 @@
-"""Chatbot Supermen: agen percakapan di depan graph "supermen" (6 node).
+"""Chatbot Supermen: agen percakapan di depan graph "supermen" (versi loop: 11 node, 3 loop).
 
 Alur graph "supermen_chat":
     chat_intake -> general_answer                      (pertanyaan tentang Supermen)

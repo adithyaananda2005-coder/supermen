@@ -719,6 +719,8 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
     at.chat_input[0].set_value("Pasien laki-laki 65 tahun ...").run()
     assert not [b for b in at.button if b.label == "Putar simulasi pesan ini"]   # belum ada hasil
     at.chat_input[0].set_value("CPK 582, trombosit 265 ribu.").run()
+    assert not [b for b in at.button if b.label == "Putar simulasi pesan ini"]   # kartu masih ditahan
+    at.session_state["konsul_hold"] = None              # denah: pasien sudah keluar
     segmented(at, "konsul_map_mode").set_value("Validasi populasi").run()
     buttons = [b for b in at.button if b.label == "Putar simulasi pesan ini"]
     assert len(buttons) == 1
