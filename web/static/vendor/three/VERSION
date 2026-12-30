@@ -1,0 +1,8 @@
+three.js 0.188.0 (r188)
+Sumber: registri npm, https://registry.npmjs.org/three/-/three-0.188.0.tgz
+Integrity: sha512-GaivmqgAanchd5Jcw3qV2BY6HwWjkJsYDIuG7MHFNAiVFqrJJjgUtZR+wfCNNIfoWb7pFGcI5nywzfeyvCamYg==
+File: build/three.module.js dan build/three.core.js (tanpa perubahan), LICENSE (MIT).
+Dimuat oleh web/static/app.js (import dinamis) untuk Klinik 3D (clinic3d.js), dari server lokal, tanpa CDN.
+OrbitControls.js: examples/jsm/controls/OrbitControls.js dari paket yang sama; satu-satunya perubahan:
+  baris 12 "from 'three'" menjadi "from './three.module.js'" (tanpa import map, karena CSP melarang skrip inline).
+  Dimuat oleh web/static/app.js untuk memutar dan memperbesar kamera Klinik 3D.

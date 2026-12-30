@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supermen · Prioritas risiko pasien gagal jantung</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body class="busy" data-page="konsultasi">
+  <a class="skip-link" href="#composer-input">Lewati ke kotak pesan</a>
+
+  <header class="topbar">
+    <a class="brand" href="#konsultasi" aria-label="Supermen, halaman Konsultasi">
+      <svg class="logo" viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+        <path class="logo-heart" d="M16 28.5 4.6 17.4A7.2 7.2 0 0 1 14.8 7.2L16 8.4l1.2-1.2a7.2 7.2 0 0 1 10.2 10.2Z"/>
+        <path class="logo-pulse" d="M6.5 16.5h4.5l2-4 3 8 2-4h7.5"/>
+      </svg>
+      <span class="brand-text">
+        <h1 class="notranslate" translate="no">Supermen</h1>
+        <span class="subtitle notranslate" translate="no">Prioritas risiko pasien gagal jantung</span>
+      </span>
+    </a>
+    <svg class="ekg" viewBox="0 0 260 28" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <polyline class="ekg-base" points="0,16 60,16 70,16 76,6 82,24 88,16 120,16 150,16 158,16 164,4 170,26 176,16 210,16 260,16"/>
+      <polyline class="ekg-line" points="0,16 60,16 70,16 76,6 82,24 88,16 120,16 150,16 158,16 164,4 170,26 176,16 210,16 260,16"/>
+    </svg>
+    <nav class="nav" aria-label="Halaman Supermen">
+      <a class="nav-link notranslate" translate="no" href="#konsultasi" data-page="konsultasi">Konsultasi</a>
+      <a class="nav-link notranslate" translate="no" href="#klinik" data-page="klinik">Klinik 3D</a>
+      <a class="nav-link notranslate" translate="no" href="#populasi" data-page="populasi">Populasi</a>
+      <a class="nav-link notranslate" translate="no" href="#alur" data-page="alur">Alur 6 Agen</a>
+    </nav>
+    <div class="top-actions">
+      <span id="mode" class="mode-chip" title="Groq hanya dipakai untuk membaca kalimat menjadi 11 atribut">Menyiapkan…</span>
+      <button id="btn-demo" type="button" class="btn btn-pulse" aria-pressed="false" disabled>
+        <span class="btn-icon" aria-hidden="true">▶</span><span class="btn-label">Demo Otomatis</span>
+      </button>
+      <button id="btn-new" type="button" class="btn btn-outline-light">Pasien Baru</button>
+    </div>
+  </header>
+
+  <main class="pages">
+    <!-- Halaman Konsultasi: Jalur Detak, chat, Monitor Pasien -->
+    <section id="page-konsultasi" class="page page-konsultasi" data-page="konsultasi" aria-label="Konsultasi">
+      <section class="pulse-strip" aria-labelledby="pulse-title">
+        <div class="strip-head">
+          <h2 id="pulse-title" class="notranslate" translate="no">Jalur Detak 6 Agen</h2>
+          <div class="speed" role="group" aria-label="Kecepatan animasi">
+            <button type="button" class="speed-btn" data-speed="1" aria-pressed="true">1×</button>
+            <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
+            <button type="button" class="speed-btn" data-speed="4" aria-pressed="false">4×</button>
+          </div>
+        </div>
+        <div id="pulse" class="pulse"></div>
+      </section>
+
+      <section class="chat" aria-labelledby="chat-title">
+        <header class="chat-head">
+          <span class="bot-avatar" aria-hidden="true">
+            <svg viewBox="0 0 32 32" focusable="false"><path d="M16 28.5 4.6 17.4A7.2 7.2 0 0 1 14.8 7.2L16 8.4l1.2-1.2a7.2 7.2 0 0 1 10.2 10.2Z"/></svg>
+          </span>
+          <div class="head-text">
+            <h2 id="chat-title" class="notranslate" translate="no">Asisten Jantung Supermen</h2>
+            <p class="panel-sub">Membaca 11 data klinis pasien gagal jantung (dataset UCI Heart Failure)</p>
+          </div>
+        </header>
+        <div id="chat-log" class="chat-log" role="log" aria-live="polite" aria-relevant="additions" aria-label="Percakapan" tabindex="0"></div>
+        <div class="quick" role="group" aria-label="Pilihan cepat">
+          <button type="button" class="pill" data-quick="cek"><span class="pill-icon" aria-hidden="true">♥</span>Cek risiko pasien</button>
+          <button type="button" class="pill" data-quick="form"><span class="pill-icon" aria-hidden="true">✎</span>Isi formulir</button>
+          <button type="button" class="pill" data-quick="kategori"><span class="pill-icon" aria-hidden="true">◑</span>Arti kategori</button>
+          <button type="button" class="pill" data-quick="istilah"><span class="pill-icon" aria-hidden="true">≡</span>Istilah jantung</button>
+        </div>
+        <form id="composer" class="composer" autocomplete="off">
+          <label class="sr-only" for="composer-input">Pesan untuk Asisten Jantung Supermen</label>
+          <textarea id="composer-input" rows="2" maxlength="2000" placeholder="Tulis data pasien, misalnya: laki-laki 65 tahun, fraksi ejeksi 20%, kreatinin 1,9 …"></textarea>
+          <button id="composer-send" type="submit" class="btn btn-send">Kirim</button>
+        </form>
+      </section>
+
+      <section class="monitor" aria-labelledby="monitor-title">
+        <header class="monitor-head">
+          <div>
+            <h2 id="monitor-title" class="notranslate" translate="no">Monitor Pasien</h2>
+            <p id="monitor-patient" class="monitor-patient">Belum ada pasien</p>
+          </div>
+          <a class="btn btn-small btn-monitor" href="#klinik">Lihat di Klinik 3D</a>
+        </header>
+        <div id="monitor" class="monitor-body"></div>
+      </section>
+    </section>
+
+    <!-- Halaman Klinik 3D: layar penuh, HUD melayang, log agen di laci -->
+    <section id="page-klinik" class="page page-klinik" data-page="klinik" aria-label="Klinik 3D" hidden>
+      <div id="view-clinic" class="clinic-host"></div>
+      <div id="view-clinic-diagram" class="clinic-host diagram-host" hidden></div>
+      <div id="hud" class="hud" aria-live="polite"></div>
+      <div class="clinic-tools">
+        <div class="toggle" role="group" aria-label="Tampilan">
+          <button type="button" class="toggle-btn notranslate" translate="no" data-view="3d" aria-pressed="true">3D</button>
+          <button type="button" class="toggle-btn notranslate" translate="no" data-view="diagram" aria-pressed="false">Diagram</button>
+        </div>
+        <button id="btn-replay" type="button" class="btn btn-small btn-glass" disabled><span aria-hidden="true">↻</span> Ulangi perjalanan</button>
+        <div class="speed speed-glass" role="group" aria-label="Kecepatan animasi">
+          <button type="button" class="speed-btn" data-speed="1" aria-pressed="true">1×</button>
+          <button type="button" class="speed-btn" data-speed="2" aria-pressed="false">2×</button>
+          <button type="button" class="speed-btn" data-speed="4" aria-pressed="false">4×</button>
+        </div>
+      </div>
+      <details id="log-drawer" class="log-drawer">
+        <summary class="notranslate" translate="no">Log agen</summary>
+        <ol id="agent-log" class="agent-log" aria-label="Pesan antaragen terakhir"></ol>
+      </details>
+    </section>
+
+    <!-- Halaman Populasi -->
+    <section id="page-populasi" class="page page-populasi" data-page="populasi" aria-labelledby="pop-page-title" hidden>
+      <h2 id="pop-page-title" class="page-title notranslate" translate="no">Populasi</h2>
+      <div id="view-population" class="page-body"></div>
+    </section>
+
+    <!-- Halaman Alur 6 Agen -->
+    <section id="page-alur" class="page page-alur" data-page="alur" aria-labelledby="alur-title" hidden>
+      <h2 id="alur-title" class="page-title notranslate" translate="no">Alur 6 Agen</h2>
+      <div id="view-diagram" class="page-body diagram-host"></div>
+    </section>
+  </main>
+
+  <footer class="footer"><p id="footer-text">Simulasi akademik · Dataset UCI Heart Failure (299 pasien) · Bukan alat diagnosis</p></footer>
+
+  <dialog id="report-dialog" class="report-dialog" aria-labelledby="report-title">
+    <header class="report-head">
+      <div>
+        <h2 id="report-title" class="notranslate" translate="no">Laporan lengkap</h2>
+        <p id="report-meta" class="report-meta"></p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-small" data-close>Tutup</button>
+    </header>
+    <pre id="report-text" class="report-text notranslate" translate="no" tabindex="0"></pre>
+    <dl id="report-path" class="report-path"></dl>
+  </dialog>
+</body>
+</html>

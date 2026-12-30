@@ -78,6 +78,75 @@ Web (offline, tanpa CDN) dan Studio:
 .\.venv\Scripts\langgraph.exe dev   # Studio: graph supermen (6 agen, 3 loop, termasuk chat)
 ```
 
+### Web tanpa Streamlit (Tahap C: FastAPI + HTML/CSS/JS)
+
+```powershell
+.\.venv\Scripts\python.exe run_web.py            # http://127.0.0.1:8000 (opsi --port, --host)
+```
+
+Halaman memakai graph 6 agen yang sama. Browser hanya memuat file dari server ini
+(CSP `default-src 'self'`, tanpa CDN). Three.js r188 disalin ke `web/static/vendor/three`
+beserta LICENSE (MIT) dan VERSION. Groq hanya dipanggil server untuk mengubah kalimat
+menjadi 11 atribut. Tanpa `GROQ_API_KEY`, atau dengan `?mode=tanpa_llm`, web berjalan
+tanpa LLM (formulir dan pasien contoh).
+
+Tampilan web punya identitas Supermen sendiri: kepala merah tua dengan garis EKG, dan empat
+halaman lewat hash, yaitu `#konsultasi`, `#klinik`, `#populasi`, `#alur`. Penafian cukup satu
+baris footer: *Simulasi akademik · Dataset UCI Heart Failure (299 pasien) · Bukan alat diagnosis*.
+
+- **Konsultasi:**
+  - **Jalur Detak 6 Agen** di atas. Titik agen berdenyut saat bekerja dan menampilkan durasinya.
+    Panah oranye muncul untuk loop penerima↺, triase⇄evaluasi, dan laporan↺.
+  - **Chat Asisten Jantung Supermen:** kalimat atau tombol *Isi formulir* (11 atribut). Nilai
+    formulir tidak lewat Groq.
+  - **Monitor Pasien** (panel gelap bergaya monitor bedside): 6 angka vital, 5 indikator ya/tidak,
+    meteran setengah lingkaran 0–100% dengan zona 30%/60%, kategori, keyakinan, dan putaran loop.
+    Setiap nilai diberi nama agen yang mengisinya.
+- **Klinik 3D** (layar penuh):
+  - Kamera perspektif miring. Seret untuk memutar dan gulir untuk memperbesar; kamera tidak bisa
+    turun ke bawah lantai.
+  - Ruangan berdinding tinggi dengan pintu, lantai berwarna per agen, dan bayangan. Petugas dan
+    pasien berupa figur low-poly.
+  - HUD menampilkan pasien, agen, dan kategori. Log agen ada di laci.
+  - Tombol *3D / Diagram*, *Ulangi perjalanan*, *Lihat semua ruangan*, dan tempo 1x/2x/4x.
+    *Ulangi perjalanan* tidak memanggil server.
+  - *Pasien Baru* membuang adegan 3D lalu membangunnya ulang. Tanpa WebGL (`?klinik=2d`),
+    Klinik tampil sebagai denah 2D.
+- **Demo Otomatis** (tombolnya menjadi *Stop Demo* saat berjalan; demo digerakkan browser):
+  - Urutannya 5 pasien contoh, pertanyaan penutup, lalu pasien dataset tanpa batas dengan
+    nama samaran (fiktif). Kalimat diketik ke chat dan diproses 6 agen.
+  - Jeda Groq minimal, tunggu saat kena batas 429, jeda baca, batas Pintu Keluar 10, dan
+    batas chat 15 pasien diambil dari `auto_demo` lewat `/api/meta`.
+  - *Stop Demo* langsung berlaku: stream dibatalkan, lalu tidak ada request lagi.
+  - Mode tanpa LLM: pasien dataset dikirim langsung ke graph, kalimat pasien contoh dikirim
+    sebagai nilai formulir, dan Groq tidak dipanggil.
+- **Populasi:** 60 pasien data uji dibandingkan dengan DEATH_EVENT asli, dari fungsi evaluasi
+  yang sama dengan Streamlit (`world_trace.run_population`, `population_metrics`,
+  `live_summary`) dan dicocokkan dengan `models/population_eval.json`. Isinya akurasi, presisi,
+  recall, confusion matrix, jumlah per kategori, 27 pasien masuk loop, dan keyakinan TINGGI 33 /
+  SEDANG 19 / RENDAH 8. Browser tidak menghitung ulang. Baris pasien bisa diklik untuk diputar
+  di Klinik 3D.
+- **Alur 6 Agen:** diagram graph dengan edge yang dilalui dan jumlah putaran loop.
+
+Perbandingan demo 5 menit tanpa LLM pada mesin yang sama (Tahap C5):
+
+| Ukuran | Web | Streamlit |
+|---|---|---|
+| CPU server | ±9 s | ±44 s |
+| Heap browser | 6,2–6,9 MB, datar | 12,4 → 25,1 MB, naik |
+| DOM maksimum | 2479 | 3403 |
+
+| Endpoint | Isi |
+|---|---|
+| `POST /api/session` | sesi baru (thread LangGraph baru) |
+| `POST /api/chat`, `POST /api/answer` | stream SSE per agen: kalimat, formulir, pasien contoh, pasien demo |
+| `GET /api/flow`, `GET /api/meta`, `GET /api/examples` | 6 agen dan loop, 11 atribut dan teks footer, 5 pasien contoh |
+| `GET /api/report/{id}` | laporan lengkap pasien terakhir |
+| `POST /api/auto/start`, `GET /api/auto/next`, `POST /api/auto/stop` | demo otomatis |
+| `GET /api/population` | validasi populasi (dihitung sekali per server) |
+
+Tes web: `tests/test_web_api.py`, `tests/test_web_static.py`, `tests/test_web_population.py`.
+
 Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
 [jawaban revisi 3 dan tabel State](docs/REVISI_3_INTEGRASI.md),
 [diagram graph](docs/ALUR_PROTOTYPE.md), dan

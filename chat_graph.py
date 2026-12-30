@@ -11,6 +11,8 @@ Aturan:
   "di_luar_cakupan" (ditolak dengan teks tetap). Jika ragu: di_luar_cakupan.
 - Lebih dari MAX_MISSING atribut kosong selalu ditanyakan. Sisa 1..MAX_MISSING
   ditanyakan sekali; pesan berikutnya diproses dan sisanya diimputasi (Niken).
+- Formulir web (FORM_KEY di pesan pengguna): nilai terstruktur langsung digabung tanpa
+  LLM; "Saya tidak tahu, lanjutkan saja" berarti atribut kosong sudah ditanyakan.
 - Hasil LOW/UNCERTAIN/HIGH mengosongkan collected_input (pasien berikutnya).
 - Hasil REVIEW menyimpan collected_input; pengguna cukup mengirim nilai yang
   diperbaiki, lalu data diproses ulang dengan ID pasien yang sama.
@@ -285,6 +287,19 @@ def merge_extraction(collected: dict[str, Any] | None, extraction: PatientExtrac
     return merged
 
 
+# Pesan dari formulir web (web/): additional_kwargs[FORM_KEY] = {"fields": {...}, "dont_know": bool}.
+FORM_KEY = "supermen_form"
+
+
+def form_answer(messages: list[AnyMessage] | None) -> dict[str, Any] | None:
+    """Nilai formulir pada pesan pengguna terakhir, atau None untuk pesan ketik biasa."""
+    for message in reversed(messages or []):
+        if isinstance(message, HumanMessage):
+            form = (message.additional_kwargs or {}).get(FORM_KEY)
+            return dict(form) if isinstance(form, dict) else None
+    return None
+
+
 def awaiting_imputation(state: ChatState) -> bool:
     """Sisa 1..MAX_MISSING atribut sudah ditanyakan: pesan tanpa nilai berarti imputasi."""
     missing = missing_fields(state.get("collected_input"))
@@ -450,6 +465,22 @@ def make_chat_functions(llm=None, include_notices=True) -> dict[str, Callable[[C
 
     def chat_intake(state: ChatState) -> ChatState:
         messages = state.get("messages", [])
+        form = form_answer(messages)
+        if form is not None:
+            # Formulir web: nilai sudah terstruktur, jadi LLM tidak dipanggil. Routing tetap
+            # route_after_chat_intake: >MAX_MISSING kosong selalu ditanya.
+            values = form.get("fields") or {}
+            extraction = PatientExtraction(jenis_pesan="data_pasien", topik_pertanyaan=None,
+                                           **{name: values.get(name) for name in FEATURES})
+            update: ChatState = {
+                "message_kind": "data_pasien",
+                "question_topic": None,
+                "collected_input": merge_extraction(state.get("collected_input"), extraction),
+            }
+            if form.get("dont_know"):
+                # "Saya tidak tahu, lanjutkan saja": pengguna sudah menjawab tidak tersedia.
+                update["missing_asked"] = True
+            return update
         user_text = _last_message_text(messages, HumanMessage)
         previous = _last_message_text(messages[:-1], AIMessage)
         prompt = f"PESAN PENGGUNA:\n{user_text}"

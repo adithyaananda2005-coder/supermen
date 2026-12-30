@@ -6,3 +6,5 @@ joblib==1.6.0
 langchain-groq==1.2.1
 python-dotenv==1.2.4
 streamlit==1.68.0
+fastapi==0.170.4
+uvicorn==0.56.0
