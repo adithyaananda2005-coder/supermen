@@ -178,22 +178,20 @@ def test_p001_dua_pesan_menampilkan_kartu_hasil_dari_state(fake_llm):
     assert "CHAT-001" in meta and "<dd>0</dd>" in meta
     assert [e.label for e in at.expander] == ["Lihat laporan lengkap", "Lihat alur agen"]
     assert "SUPERMEN AI - LAPORAN PASIEN" in at.expander[0].code[0].value
-    # Diagram kecil menyorot node yang benar-benar dilewati, termasuk di dalam sub-graph.
+    # Diagram kecil menyorot agen yang benar-benar dilewati.
     spec = at.expander[1].get("graphviz_chart")[0].proto.spec
-    assert re.search(r"sup_intake -> sup_cleaning \[[^\]]*penwidth=2.2", spec)
-    assert not re.search(r"sup_intake -> sup_recommendation \[[^\]]*penwidth=2.2", spec)
+    assert re.search(r"penerima -> data \[[^\]]*penwidth=2.2", spec)
+    assert not re.search(r"penerima -> laporan \[[^\]]*penwidth=2.2", spec)
     fills = node_fills(spec)
-    for name in ("sup_intake", "sup_cleaning", "sup_classification", "sup_triage",
-                 "sup_recommendation", "sup_report", "chat_chat_intake", "chat_chat_response"):
+    for name in ("penerima", "data", "prediksi", "triase", "evaluasi", "laporan"):
         assert fills[name] != FADED.fill, name
-    for name in ("chat_general_answer", "chat_ask_missing"):
-        assert fills[name] == FADED.fill, name
     text = assistant_text(at)
     assert "SUPERMEN AI - LAPORAN PASIEN" not in text  # jawaban utama ringkas
     assert DISCLAIMER not in text
     path = markdown_with(at, "sm-path")[-1]
-    assert path.index(">chat_intake<") < path.index(">run_supermen<") < path.index(">chat_response<")
-    assert path.index(">intake<") < path.index(">classification<") < path.index(">report<")
+    assert path.index(">penerima<") < path.index(">prediksi<") < path.index(">laporan<")
+    assert (path.index(">chat_intake<") < path.index(">intake<") < path.index(">classification<")
+            < path.index(">report<") < path.index(">chat_response<"))
     # Hasil akhir: panel kosong lagi untuk pasien berikutnya.
     assert patient_counter(at) == "0 dari 11 terisi"
     assert any("CHAT-001 sudah diproses" in c.value for c in at.caption)
@@ -208,9 +206,9 @@ def test_review_menampilkan_kartu_abu_abu(fake_llm):
     assert "REVIEW" in pill and "#5F6B73" in pill
     assert not markdown_with(at, "sm-bar")  # tanpa probabilitas, tanpa bar
     fills = node_fills(at.expander[1].get("graphviz_chart")[0].proto.spec)
-    for name in ("sup_intake", "sup_recommendation", "sup_report"):
+    for name in ("penerima", "laporan"):
         assert fills[name] != FADED.fill, name
-    for name in ("sup_cleaning", "sup_classification", "sup_triage"):
+    for name in ("data", "prediksi", "triase", "evaluasi"):
         assert fills[name] == FADED.fill, name
     assert "Cukup kirim nilai yang diperbaiki saja" in assistant_text(at)
     assert patient_counter(at) == "11 dari 11 terisi"  # data disimpan untuk diperbaiki
@@ -288,47 +286,48 @@ def page_text(at: AppTest) -> str:
 def test_alur_sistem_diagram_tabel_dan_kesesuaian():
     at = open_alur(start())
     dot = at.get("graphviz_chart")[0].proto.spec
-    # 17 node: 6 chatbot (run_supermen = kotak sub-graph) + 11 node inti graph supermen versi loop.
-    for name in ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "chat_response"):
-        assert f"chat_{name} [" in dot
-    assert "cluster_run_supermen" in dot and "graph supermen (11 node)" in dot
-    for name in ("intake", "repair", "cleaning", "classification", "triage", "evaluator", "simulation",
-                 "recommendation", "report", "reviewer", "safe_report"):
-        assert f"sup_{name} [" in dot, name
-    for src, dst, label in (("repair", "intake", "perbaikan data"), ("simulation", "triage", "uji ulang"),
-                            ("reviewer", "report", "revisi laporan")):
-        assert re.search(rf'sup_{src} -> sup_{dst} \[label=" {label} ", style="dashed", color="#D9822B"', dot)
-    for label in ("valid", "tidak valid", "perlu repair", "yakin", "perlu simulasi", "lolos", "gagal"):
+    # 6 agen dalam satu graph, 3 loop.
+    for name in ("penerima", "data", "prediksi", "triase", "evaluasi", "laporan"):
+        assert re.search(rf"^\s*{name} \[", dot, re.M), name
+    assert "cluster_" not in dot and "sup_" not in dot
+    for src, dst, label in (("penerima", "penerima", "perbaikan data"), ("evaluasi", "triase", "uji ulang simulasi"),
+                            ("laporan", "laporan", "revisi laporan")):
+        assert re.search(rf'{src} -> {dst} \[label=" {label} ", style="dashed", color="#D9822B"', dot)
+    for label in ("data valid", "tidak valid (REVIEW)", "yakin", "lolos / laporan aman"):
         assert f'label=" {label} "' in dot, label
     legend = markdown_with(at, "sm-legend")[0]
-    for agent in ("Agen Prediksi", "Agen Perbaikan Data", "Agen Evaluator", "Agen Simulasi", "Agen Peninjau",
-                  "Agen Laporan Aman", "loop umpan balik"):
+    for agent in ("Agen Penerima", "Agen Data", "Agen Prediksi", "Agen Triase", "Agen Evaluasi", "Agen Laporan",
+                  "loop umpan balik"):
         assert agent in legend
-    table = at.table[0].value
-    assert len(table) == 17
-    assert list(table.columns) == ["Node", "Graph", "Agen", "Tugas", "Membaca", "Menulis", "Loop", "Pemilik"]
-    assert set(table["Pemilik"]) == {"Adithya", "Niken", "Devina"}
-    assert {"out_of_scope", "repair", "simulation", "safe_report"} <= set(table["Node"])
+    tasks, functions = at.table[0].value, at.table[1].value
+    assert len(tasks) == 6
+    assert list(tasks.columns) == ["Agen", "Node", "Tugas", "Fungsi lama", "Membaca", "Menulis", "Loop", "Pemilik"]
+    assert list(tasks["Pemilik"]) == ["Devina + Adithya (bagian chat)", "Niken", "Niken", "Adithya", "Niken",
+                                      "Devina (+ Adithya: chat_response)"]
+    assert len(functions) == 16 and list(functions.columns) == ["Agen baru", "Fungsi lama", "Pemilik fungsi",
+                                                               "Keterangan"]
+    assert {"out_of_scope", "repair", "simulation", "safe_report", "chat_response"} <= set(functions["Fungsi lama"])
+    assert any(s.value == "Agen baru → fungsi lama" for s in at.subheader)
     text = page_text(at)
-    for phrase in ("LangGraph dan LangChain", "Minimal 3 agen", "17 node", "11 node inti", "6 node chatbot",
+    for phrase in ("LangGraph dan LangChain", "Minimal 3 agen", "6 agen", "16 fungsi lama",
                    "Random Forest", "Satu agen satu tugas", "3 loop umpan balik", "maks 1x", "maks 2x",
-                   "recursion_limit` 30", "LangSmith Studio", "simulasi rumah", "Simile", "DEATH_EVENT",
+                   "recursion_limit` 30", "LangSmith Studio", "agents/graph.py:graph", "Simile", "DEATH_EVENT",
                    "60 pasien data uji", "299 pasien", "Dataset UCI"):
         assert phrase in text, phrase
-    for old in ("enam agen", "graph supermen 6 node", "supermen (6 node)", "5 peran", "6 node sebagai"):
+    for old in ("supermen_chat", "17 node", "11 node inti", "run_supermen"):
         assert old not in text, old
     assert any(s.value == "Kesesuaian dengan instruksi tugas besar" for s in at.subheader)
 
 
 def scenario_nodes(at: AppTest, label: str) -> list[str]:
-    """Pilih skenario lalu tekan Berikutnya sampai habis; kembalikan node tiap langkah."""
+    """Pilih skenario lalu tekan Berikutnya sampai habis; kembalikan agen tiap langkah."""
     at.segmented_control(key="flow_scenario").set_value(label).run()
     assert not at.exception, at.exception
     assert at.button(key="step_prev").disabled
     nodes = []
     while True:
-        card = markdown_with(at, "sm-step-title")[0]
-        nodes.append(re.search(r'sm-step-title">([a-z_]+)<', card).group(1))
+        card = markdown_with(at, "sm-step-role")[0]
+        nodes.append(re.search(r'sm-step-role"[^>]*>([a-z_]+) ·', card).group(1))
         if at.button(key="step_next").disabled:
             return nodes
         at.button(key="step_next").click().run()
@@ -337,7 +336,7 @@ def scenario_nodes(at: AppTest, label: str) -> list[str]:
 @needs_model
 def test_alur_sistem_langkah_demi_langkah_empat_skenario():
     import world_trace
-    from graph import graph
+    from agents.graph import graph
 
     at = open_alur(start())
     at.segmented_control(key="flow_mode").set_value("Langkah demi langkah").run()
@@ -345,33 +344,33 @@ def test_alur_sistem_langkah_demi_langkah_empat_skenario():
         "a. P001 lengkap", "b. Dekat ambang UJI-282", "c. EF 0,2 (repair)", "d. EF 150 (REVIEW)"]
 
     a = scenario_nodes(at, "a. P001 lengkap")
-    assert a == ["intake", "cleaning", "classification", "triage", "evaluator", "recommendation", "report",
-                 "reviewer"]
+    assert a == ["penerima", "data", "prediksi", "triase", "evaluasi", "laporan"]
     assert any("HIGH 85.72%" in c.value and "keyakinan TINGGI" in c.value for c in at.caption)
 
     b = scenario_nodes(at, "b. Dekat ambang UJI-282")
     case = world_trace.example_cases()["Pasien dekat ambang (data uji indeks 282)"]
     expected = world_trace.trace_patient(graph, {"patient_id": case["patient_id"], "raw_input": case["raw_input"]})
-    assert b == expected["path"] and b.count("simulation") == 2           # dihitung dari graph asli
-    # Mundur ke simulasi putaran 2: node aktif disorot, pesan antaragen berlabel putaran 2.
-    second = [i for i, n in enumerate(b) if n == "simulation"][1]
+    assert b == expected["path"] and b.count("evaluasi") == 3              # dihitung dari graph asli
+    # Mundur ke uji ulang putaran 2: agen aktif disorot, pesan antaragen berlabel putaran 2.
+    second = [i for i, n in enumerate(b) if n == "evaluasi"][1]
     at.session_state["flow_step"] = second
     at.run()
     card = markdown_with(at, "sm-step-title")[0]
-    assert ">simulation<" in card and "↺ putaran 2" in card and "putaran 2" in card.split("sm-step-title")[0]
+    assert ">Agen Evaluasi<" in card and "↺ putaran 2" in card and "putaran 2" in card.split("sm-step-title")[0]
+    assert "evaluator → simulation" in card                                # fungsi lama yang dipanggil
     dot = at.get("graphviz_chart")[0].proto.spec
-    assert re.search(r"^\s*sup_simulation \[.*penwidth=4.0", dot, re.M)
-    assert re.search(r'sup_simulation -> sup_triage \[[^\]]*penwidth=2.6', dot)   # loop disorot
+    assert re.search(r"^\s*evaluasi \[.*penwidth=4.0", dot, re.M)
+    assert re.search(r'evaluasi -> triase \[[^\]]*penwidth=2.6', dot)   # loop disorot
 
     c = scenario_nodes(at, "c. EF 0,2 (repair)")
-    assert c[:3] == ["intake", "repair", "intake"] and "classification" in c
-    at.session_state["flow_step"] = 1                                     # langkah repair
+    assert c[:3] == ["penerima", "penerima", "data"] and "prediksi" in c
+    at.session_state["flow_step"] = 1                                     # langkah perbaikan data
     at.run()
     card = markdown_with(at, "sm-step-title")[0]
-    assert ">repair<" in card and "repair_log" in card and "Agen Perbaikan Data" in card
+    assert ">Agen Penerima<" in card and "repair_log" in card and "repair → intake" in card
 
     d = scenario_nodes(at, "d. EF 150 (REVIEW)")
-    assert "classification" not in d and d[:2] == ["intake", "recommendation"]
+    assert d == ["penerima", "laporan"]
     assert any("hasil REVIEW" in cap.value for cap in at.caption)
 
 

@@ -3,7 +3,6 @@
     "."
   ],
   "graphs": {
-    "supermen": "./graph.py:graph",
-    "supermen_chat": "./chat_graph.py:graph"
+    "supermen": "./agents/graph.py:graph"
   }
 }

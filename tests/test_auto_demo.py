@@ -281,7 +281,7 @@ def test_lima_pasien_contoh_bergantian_dengan_jalur_benar(monkeypatch):
 
     # Pasien 1: pesan a -> menunggu di Pendaftaran (ask_missing), pasien yang sama berlanjut.
     send_step(at)
-    assert history(at)[-1]["path"] == ["chat_intake", "ask_missing"]
+    assert history(at)[-1]["functions"] == ["chat_intake", "ask_missing"]
     assert payload(at)["demo"]["wait"] == history(at)[-1]["id"] and not payload(at)["demo"]["leave"]
     # Aba-aba "done" lain diabaikan: pasien 1 tetap di pesan a.
     signal(at, "done", "id-lain")
@@ -324,7 +324,7 @@ def test_lima_pasien_contoh_bergantian_dengan_jalur_benar(monkeypatch):
 
     # Pasien 3: dua data kosong -> ditanya sekali, lalu diimputasi, 1 putaran, UNCERTAIN.
     case, replies = run_case(at)
-    assert case.key == "p3" and replies[0]["path"] == ["chat_intake", "ask_missing"]
+    assert case.key == "p3" and replies[0]["functions"] == ["chat_intake", "ask_missing"]
     result = replies[-1]["result"]
     assert sorted(result["imputed_fields"]) == ["ejection_fraction", "serum_creatinine"]
     assert result["risk_category"] == "UNCERTAIN" and result["supermen_path"].count("simulation") == 1
@@ -356,7 +356,7 @@ def test_lima_pasien_contoh_bergantian_dengan_jalur_benar(monkeypatch):
     # Penutup: pertanyaan umum dan di luar cakupan, tanpa pasien di denah.
     case, replies = run_case(at)
     assert case.key == "penutup"
-    assert [r["path"] for r in replies] == [["chat_intake", "general_answer"], ["chat_intake", "out_of_scope"]]
+    assert [r["functions"] for r in replies] == [["chat_intake", "general_answer"], ["chat_intake", "out_of_scope"]]
 
     state = auto(at)
     assert [p["label"] for p in state["exited"]] == ["P1", "P2", "P3", "P4", "P5"]
@@ -407,7 +407,7 @@ def test_tiga_puluh_pasien_dataset_semua_masalah_data_bergantian(monkeypatch):
         if case.scenario == "mustahil":
             assert result["risk_category"] == "REVIEW"
         if case.scenario in ("kurang_dilengkapi", "kurang_imputasi"):
-            assert replies[0]["path"] == ["chat_intake", "ask_missing"]
+            assert replies[0]["functions"] == ["chat_intake", "ask_missing"]
         if case.scenario == "kurang_imputasi":
             assert result["imputed_fields"]
         summary = auto(at)["last_summary"]
@@ -489,7 +489,7 @@ def test_tanpa_llm_mengirim_langsung_ke_graph(monkeypatch):
         assert case.steps[0].direct and case.steps[0].raw == dataset_raw(n)
         send_step(at)
         user, entry = history(at)
-        assert user["direct"] and entry["direct"] and entry["path"] == ["run_supermen"]
+        assert user["direct"] and entry["direct"] and entry["path"][0] == "penerima" and entry["path"][-1] == "laporan"
         assert entry["result"]["patient_id"] == f"DATA-{case.dataset_index:03d}"
         assert payload(at)["patient"]["id"] == entry["result"]["patient_id"]
         assert any("dikirim langsung ke sistem" in m.value for m in at.markdown)
@@ -537,7 +537,7 @@ def test_jeda_menghentikan_chat_dan_denah_bersamaan(monkeypatch):
     at.button(key="auto_pause").click().run()
     assert not auto(at)["paused"] and payload(at)["demo"]["paused"] is False
     send_step(at)
-    assert history(at)[-1]["path"] == ["chat_intake", "ask_missing"]
+    assert history(at)[-1]["functions"] == ["chat_intake", "ask_missing"]
 
 
 def test_kecepatan_demo_ke_denah_dan_pengetik(monkeypatch):

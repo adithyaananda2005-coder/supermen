@@ -1,4 +1,5 @@
-"""Uji graph supermen_chat dengan LLM palsu. Tidak memanggil API Groq."""
+"""Uji percakapan di graph 6 agen (Agen Penerima + Agen Laporan) dengan LLM palsu.
+Tidak memanggil API Groq."""
 import json
 import uuid
 from pathlib import Path
@@ -79,53 +80,72 @@ class FakeLLM:
 
 
 class FakeSupermen:
-    """Pengganti graph supermen yang mencatat input dan mengembalikan hasil tetap."""
+    """Fungsi node pengganti (intake, cleaning, ...) yang mencatat input pasien dan
+    mengembalikan hasil tetap. Kategori dihitung triage asli dari probabilitasnya."""
 
     def __init__(self, probability=0.857161034, category="HIGH"):
         self.probability = probability
         self.category = category
         self.inputs = []
 
-    def stream(self, state, stream_mode):
-        """Meniru stream(["updates", "values"]) graph asli untuk jalur sukses."""
-        assert stream_mode == ["updates", "values"]
-        final = self.invoke(state)
-        for name in ("intake", "cleaning", "classification", "triage", "recommendation", "report"):
-            yield "updates", {name: {}}
-        yield "values", final
+    def nodes(self):
+        def intake(state):
+            self.inputs.append({"patient_id": state["patient_id"], "raw_input": dict(state["raw_input"])})
+            return {"is_valid": True, "validation_notes": ["Data pasien lolos validasi."], "repair_hints": []}
 
-    def invoke(self, state):
-        self.inputs.append(state)
         return {
-            **state,
-            "is_valid": True,
-            "validation_notes": ["Data pasien lolos validasi."],
-            "imputed_fields": [],
-            "probability_rf": self.probability,
-            "risk_category": self.category,
-            "recommendation": "Rekomendasi palsu.",
-            "report": "LAPORAN PALSU",
+            "intake": intake,
+            "cleaning": lambda state: {"cleaned_input": {}, "imputed_fields": []},
+            "classification": lambda state: {"probability_rf": self.probability},
+            "evaluator": lambda state: {"evaluation": {"margin": 0.2, "vote_fraction": None, "se": None,
+                                                       "imputed_key": [], "needs_simulation": False,
+                                                       "converged": True, "reasons": []},
+                                        "confidence": "TINGGI"},
+            "recommendation": lambda state: {"recommendation": "Rekomendasi palsu."},
+            "report": lambda state: {"report": "LAPORAN PALSU"},
+            "reviewer": lambda state: {"review_passed": True, "review_notes": [], "final_status": "SELESAI"},
         }
 
 
+CHAT_FUNCTIONS = ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "chat_response")
+
+
 class Chat:
-    """Percakapan multi-pesan dalam satu thread (seperti tab Chat Studio)."""
+    """Percakapan multi-pesan dalam satu thread (seperti tab Chat Studio).
+
+    path: agen yang dilewati giliran terakhir. functions: fungsi lama yang dipanggil.
+    route: fungsi chat dengan "run_supermen" sebagai pengganti fungsi pasien (rute lama).
+    """
 
     def __init__(self, llm, supermen=None, include_notices=True):
         self.graph = build_chat_graph(
-            llm=llm, supermen_graph=supermen, checkpointer=InMemorySaver(),
+            llm=llm, nodes=supermen.nodes() if supermen else None, checkpointer=InMemorySaver(),
             include_notices=include_notices,
         )
         self.config = {"configurable": {"thread_id": str(uuid.uuid4())}}
         self.path = []
+        self.functions = []
 
     def send(self, text):
-        self.path = []
+        self.path, self.functions = [], []
         for update in self.graph.stream(
             {"messages": [{"role": "user", "content": text}]}, self.config, stream_mode="updates"
         ):
             self.path.extend(update)
+            for change in update.values():
+                for message in (change or {}).get("agent_messages") or []:
+                    self.functions += [part["function"] for part in message["parts"]]
         return self.graph.get_state(self.config).values
+
+    @property
+    def route(self):
+        out = []
+        for name in self.functions:
+            if name in CHAT_FUNCTIONS:
+                out.append(name)
+            elif not out or out[-1] != "run_supermen":
+                out.append("run_supermen")
+        return out
 
     @staticmethod
     def answer(state):
@@ -172,11 +192,14 @@ def test_tiga_cabang_lewat_graph():
     ])
     chat = Chat(llm, FakeSupermen())
     chat.send("Apa arti ejection fraction?")
-    assert chat.path == ["chat_intake", "general_answer"]
+    assert chat.route == ["chat_intake", "general_answer"] and chat.path == ["penerima"]
     chat.send("Pasien laki-laki 65 tahun ...")
-    assert chat.path == ["chat_intake", "ask_missing"]
+    assert chat.route == ["chat_intake", "ask_missing"]
     chat.send("CPK 582, trombosit 265 ribu.")
-    assert chat.path == ["chat_intake", "run_supermen", "chat_response"]
+    assert chat.route == ["chat_intake", "run_supermen", "chat_response"]
+    assert chat.path == ["penerima", "data", "prediksi", "triase", "evaluasi", "laporan"]
+    assert chat.functions == ["chat_intake", "intake", "cleaning", "classification", "triage", "evaluator",
+                              "recommendation", "report", "reviewer", "chat_response"]
 
 
 def test_ekstraksi_memakai_structured_output_strict():
@@ -297,7 +320,7 @@ def test_review_lalu_perbaikan_satu_nilai_diproses_ulang():
     assert review["risk_category"] == "REVIEW"
 
     state = chat.send("EF-nya 20%")  # hanya satu nilai, tanpa mengirim ulang data lain
-    assert chat.path == ["chat_intake", "run_supermen", "chat_response"]
+    assert chat.route == ["chat_intake", "run_supermen", "chat_response"]
     assert state["patient_id"] == review["patient_id"] == "CHAT-001"
     assert state["risk_category"] == "HIGH"
     assert state["probability_rf"] == expected["probability_rf"]
@@ -317,7 +340,7 @@ def test_collected_input_kosong_setelah_jawaban_akhir():
     assert state["patient_count"] == 1
 
     state = chat.send("pasien baru umur 50")
-    assert chat.path == ["chat_intake", "ask_missing"]
+    assert chat.route == ["chat_intake", "ask_missing"]
     assert state["collected_input"] == {"age": 50}
 
 
@@ -378,7 +401,7 @@ def test_web_ask_missing_tanpa_penafian():
     llm = FakeLLM([extraction(**P001_PART1)])
     chat = Chat(llm, FakeSupermen(), include_notices=False)
     answer = Chat.answer(chat.send("Pasien laki-laki 65 tahun ..."))
-    assert chat.path == ["chat_intake", "ask_missing"]
+    assert chat.route == ["chat_intake", "ask_missing"]
     assert "9 dari 11 data sudah tercatat" in answer
     assert DISCLAIMER not in answer
 
@@ -420,7 +443,7 @@ def test_di_luar_cakupan_ke_out_of_scope_dengan_teks_tetap(question):
     llm = FakeLLM([extraction("pertanyaan_umum", "di_luar_cakupan")])
     chat = Chat(llm, FakeSupermen(), include_notices=False)
     state = chat.send(question)
-    assert chat.path == ["chat_intake", "out_of_scope"]
+    assert chat.route == ["chat_intake", "out_of_scope"]
     assert Chat.answer(state) == OUT_OF_SCOPE_MESSAGE
     assert llm.reply_inputs == []  # tidak ada panggilan LLM untuk menjawab
 
@@ -436,7 +459,7 @@ def test_tentang_sistem_ke_general_answer_dengan_fakta_supermen(question):
     llm = FakeLLM([extraction("pertanyaan_umum", "tentang_sistem")], replies=["Penjelasan dari fakta."])
     chat = Chat(llm, FakeSupermen(), include_notices=False)
     answer = Chat.answer(chat.send(question))
-    assert chat.path == ["chat_intake", "general_answer"]
+    assert chat.route == ["chat_intake", "general_answer"]
     assert answer.startswith("Penjelasan dari fakta.")
     system_prompt = llm.reply_inputs[0][0].content
     assert SYSTEM_FACTS in system_prompt
@@ -451,14 +474,14 @@ def test_topik_kosong_dianggap_di_luar_cakupan():
     )
     chat = Chat(FakeLLM([unsure]), FakeSupermen())
     chat.send("hmm")
-    assert chat.path == ["chat_intake", "out_of_scope"]
+    assert chat.route == ["chat_intake", "out_of_scope"]
 
 
 def test_label_data_pasien_tanpa_nilai_ditolak():
     """LLM keliru melabeli "Makan apa hari ini" sebagai data_pasien tanpa nilai apa pun."""
     chat = Chat(FakeLLM([extraction("data_pasien", topic="di_luar_cakupan")]), FakeSupermen())
     chat.send("Makan apa hari ini")
-    assert chat.path == ["chat_intake", "out_of_scope"]
+    assert chat.route == ["chat_intake", "out_of_scope"]
 
 
 def test_pesan_tanpa_nilai_saat_menunggu_imputasi_tetap_diproses():
@@ -467,7 +490,7 @@ def test_pesan_tanpa_nilai_saat_menunggu_imputasi_tetap_diproses():
     chat = Chat(FakeLLM([extraction(**P001_PART1), extraction("data_pasien")]), supermen)
     chat.send("Pasien laki-laki 65 tahun ...")
     chat.send("Tidak ada datanya")
-    assert chat.path == ["chat_intake", "run_supermen", "chat_response"]
+    assert chat.route == ["chat_intake", "run_supermen", "chat_response"]
 
 
 def test_nama_superman_dari_llm_diperbaiki():
@@ -480,7 +503,7 @@ def test_nama_superman_dari_llm_diperbaiki():
 
 def test_tanpa_groq_api_key_pesan_error_jelas(monkeypatch):
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
-    g = build_chat_graph(supermen_graph=FakeSupermen())
+    g = build_chat_graph(nodes=FakeSupermen().nodes())
     with pytest.raises(RuntimeError, match="GROQ_API_KEY belum diatur"):
         g.invoke({"messages": [HumanMessage("Halo")]})
 
@@ -493,20 +516,19 @@ def test_model_dibaca_dari_groq_model(monkeypatch):
     assert chat_graph.make_llm().model_name == chat_graph.DEFAULT_GROQ_MODEL
 
 
-def test_import_graph_chat_tidak_membuat_llm():
-    nodes = set(chat_graph.graph.get_graph().nodes)
-    assert {"chat_intake", "general_answer", "ask_missing", "run_supermen", "chat_response"} <= nodes
-    mermaid = chat_graph.graph.get_graph().draw_mermaid()
-    for target in ("general_answer", "ask_missing", "run_supermen"):
-        assert f"chat_intake -.-> {target}" in mermaid
+def test_import_graph_6_agen_tidak_membuat_llm():
+    from agents.graph import graph as agent_graph
+
+    nodes = set(agent_graph.get_graph().nodes)
+    assert nodes == {"__start__", "penerima", "data", "prediksi", "triase", "evaluasi", "laporan", "__end__"}
+    mermaid = agent_graph.get_graph().draw_mermaid()
+    assert "penerima -.-> __end__" in mermaid                  # pesan non-pasien dijawab Agen Penerima
+    assert not hasattr(chat_graph, "graph")                    # graph supermen_chat sudah digabung
 
 
-def test_langgraph_json_mendaftarkan_dua_graph():
+def test_langgraph_json_satu_graph_6_agen():
     config = json.loads((ROOT / "langgraph.json").read_text(encoding="utf-8"))
-    assert config["graphs"] == {
-        "supermen": "./graph.py:graph",
-        "supermen_chat": "./chat_graph.py:graph",
-    }
+    assert config["graphs"] == {"supermen": "./agents/graph.py:graph"}
 
 
 # ---------- graph lama tidak berubah ----------

@@ -188,7 +188,7 @@ def test_skenario8_graph_linear_tidak_menulis_pesan():
 def test_skenario8_no_loop_dengan_flag_messages_tetap_identik(tmp_path, capsys):
     out = tmp_path / "hasil.txt"
     assert main(["--no-loop", "--messages", "--save", str(out)]) == 0
-    assert out.read_bytes() == (ROOT / "docs" / "hasil_main.txt").read_bytes()
+    assert out.read_bytes() == (ROOT / "docs" / "hasil_main_6agen.txt").read_bytes()
 
 
 # ---------- template dan main.py ----------
@@ -218,8 +218,9 @@ def test_main_demo_messages_mencetak_transkrip(tmp_path, capsys):
     assert main(["--demo", "--messages", "--save", str(out)]) == 0
     text = out.read_text(encoding="utf-8")
     assert "Percakapan agen:" in text
-    assert "evaluator -> simulation (request, putaran 0)" in text
-    assert "repair -> intake (feedback, putaran 1): Saya ubah ejection_fraction: 0.2 -> 20.0" in text
+    assert "evaluasi -> triase (feedback, putaran 1): Keyakinan belum cukup" in text
+    assert ("penerima -> penerima (request, putaran 0): ejection_fraction = 0.2 tidak valid" in text)
+    assert "penerima -> data (info, putaran 1): Saya ubah ejection_fraction: 0.2 -> 20.0" in text
 
 
 def test_main_demo_tanpa_flag_tidak_mencetak_transkrip(tmp_path, capsys):

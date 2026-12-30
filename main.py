@@ -1,11 +1,14 @@
 """Runner Supermen: jalankan pasien dari awal sampai akhir dan cetak laporannya.
 
-Tanpa argumen: graph loop dengan node asli. P001, satu pasien tidak valid, lalu empat
+Semua mode memakai graph 6 agen (agents/graph.py). "Jalur" berisi urutan agen.
+Tanpa argumen: 6 agen dengan 3 loop. P001, satu pasien tidak valid, lalu empat
               pasien yang memicu loop (dekat ambang, imputasi, dua perbaikan data).
 --input FILE.json : satu pasien dari file JSON (patient_id + raw_input).
---demo            : graph dengan STUB (tests/stubs.py), untuk uji routing saja.
+--demo            : fungsi STUB (tests/stubs.py), untuk uji routing saja.
                     Dengan loop, ditambah tiga pasien STUB yang memicu loop.
---no-loop         : graph linear enam node (keluaran sama dengan docs/hasil_main.txt).
+--no-loop         : 6 agen tanpa loop (Penerima, Data, Prediksi, Triase, Laporan).
+                    Angka sama dengan docs/hasil_main.txt (graph linear lama); hanya
+                    baris "Jalur" yang berbeda (docs/hasil_main_6agen.txt).
 --messages        : cetak transkrip pesan antaragen (hanya graph loop).
 --diagram FILE    : simpan diagram Mermaid dari graph yang dijalankan.
 --save FILE       : simpan seluruh keluaran terminal ke file (UTF-8).
@@ -151,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Prototype orkestrasi Supermen")
     parser.add_argument("--input", type=Path, help="JSON satu pasien")
     parser.add_argument("--demo", action="store_true", help="Pakai STUB (uji routing)")
-    parser.add_argument("--no-loop", action="store_true", help="Graph linear enam node")
+    parser.add_argument("--no-loop", action="store_true", help="6 agen tanpa loop")
     parser.add_argument("--messages", action="store_true", help="Cetak percakapan antaragen")
     parser.add_argument("--diagram", type=Path, help="Simpan diagram Mermaid")
     parser.add_argument("--save", type=Path, help="Simpan keluaran ke file")
@@ -165,13 +168,15 @@ def main(argv: list[str] | None = None) -> int:
 
     loops = not args.no_loop
     try:
+        from agents.graph import build_agent_graph
+
         if args.demo:
-            from tests.stubs import build_stub_graph
-            graph = build_stub_graph(loops=loops)
+            from tests.stubs import LOOP_STUB_NODES, STUB_NODES
+            stubs = {**STUB_NODES, **LOOP_STUB_NODES} if loops else STUB_NODES
+            graph = build_agent_graph(stubs, loops=loops)
             emit("MODE STUB: probabilitas buatan untuk uji routing, BUKAN model AI.")
         else:
-            from graph import build_graph
-            graph = build_graph(loops=loops)  # Ketat: semua node asli harus tersedia.
+            graph = build_agent_graph(loops=loops)  # Ketat: semua fungsi asli harus tersedia.
 
         cases = [load_case(args.input)] if args.input else list(DEFAULT_CASES)
         if loops and not args.input:

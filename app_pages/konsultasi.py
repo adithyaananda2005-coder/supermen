@@ -1,4 +1,4 @@
-"""Halaman Konsultasi: chat dengan graph supermen_chat, berdampingan dengan rumah sakit jantung.
+"""Halaman Konsultasi: chat dengan graph 6 agen, berdampingan dengan rumah sakit jantung.
 
 Dua kolom: kiri (sekitar 40%) chatbot, kanan (sekitar 60%) simulasi rumah sakit yang
 memutar perjalanan pesan setiap balasan baru. Layar sempit (< 1000 px): chat di atas,
@@ -10,7 +10,7 @@ Panel kanan punya dua mode di atas denah:
 - "Validasi populasi": 60 pasien data uji (atau 299 dengan peringatan) berjalan dan
   mengantre, lalu divalidasi terhadap DEATH_EVENT asli.
 Tombol "Simulasi otomatis" menjalankan demo (auto_demo.py): satu pasien, satu masalah,
-bergantian. Kolom kiri mengetik dan mengirim pesan ke graph supermen_chat asli; denah
+bergantian. Kolom kiri mengetik dan mengirim pesan ke graph 6 agen asli; denah
 hanya berisi petugas dan pasien yang sedang diproses. Setelah 5 kasus contoh dan
 penutup, pasien dataset terus berdatangan (tanpa batas) sampai tombol "Stop" ditekan.
 Pesan antaragen setiap balasan tampil di chat sebagai gelembung (components/agent_log),
@@ -18,7 +18,8 @@ muncul satu per satu sinkron dengan denah; kartu hasil dan balasan akhir Superme
 tampil setelah pasien di denah sampai Pintu Keluar. Selama demo, percakapan pasien
 sebelumnya tetap di chat (maks. 15 pasien), dikosongkan hanya oleh Pasien baru atau Stop.
 
-Semua logika chatbot ada di chat_graph.build_chat_graph; file ini hanya tampilan.
+Semua logika chatbot ada di graph 6 agen (agents/graph.py, fungsi chat di chat_graph.py);
+file ini hanya tampilan.
 Angka dan kategori di kartu hasil serta baris data pasien dibaca dari state graph,
 bukan dari teks LLM. Denah dibuat world_trace.session_payload dari jalur yang benar-benar
 dilewati graph (deterministik, tanpa LLM).
@@ -64,14 +65,14 @@ OVERRIDE_KEY = "konsul_map_override"
 POPULATIONS = {"60 pasien (data uji)": 60, "299 pasien (semua data)": 299}
 POPULATION_KEY = "konsul_population"
 EXAMPLE_NOTE = (
-    "Pasien contoh memakai graph loop asli: evaluator, simulation, repair, reviewer, "
-    "dan safe_report berjalan tanpa LLM."
+    "Pasien contoh memakai graph 6 agen asli dengan 3 loop; input berupa data, "
+    "jadi semua agen berjalan tanpa LLM."
 )
 PLACEHOLDER = "Tulis data pasien atau pertanyaan Anda"
 THINKING = "Sedang memproses..."
 REPORT_MARKER = "\nLaporan lengkap:\n"
 WORLD_KEY = "konsul_world"
-# Kartu hasil (run_supermen) baru tampil setelah pasien di denah sampai Pintu Keluar.
+# Kartu hasil (pasien diproses) baru tampil setelah pasien di denah sampai Pintu Keluar.
 HOLD_KEY = "konsul_hold"            # id balasan yang kartunya masih ditahan
 REVEAL_KEY = "konsul_reveal"        # sekali: kartu baru dilepas, chat digulir ke bawah
 WAIT_TEXT = "Menunggu pasien selesai di denah..."
@@ -274,26 +275,29 @@ def dataset_rows() -> list[dict]:
 
 
 def run_direct(raw: dict, case) -> tuple[dict, dict]:
-    """Tanpa LLM: data pasien dataset langsung ke graph supermen (loop), tanpa chatbot.
+    """Tanpa LLM: data pasien dataset langsung ke graph 6 agen (input dict), tanpa chatbot.
 
     Angka dan kategori tetap dari model; tidak ada panggilan Groq.
     """
     patient_id = f"DATA-{case.dataset_index:03d}"
     user = {"id": uuid.uuid4().hex, "role": "user", "direct": True,
             "content": auto_demo.attribute_summary(raw)}
-    entry = {"id": uuid.uuid4().hex, "role": "assistant", "path": ["run_supermen"], "direct": True,
+    entry = {"id": uuid.uuid4().hex, "role": "assistant", "path": [], "direct": True,
              "collected": dict(raw),
-             "content": "Hasil langsung dari graph supermen (tanpa chatbot, tanpa penjelasan LLM)."}
+             "content": "Hasil langsung dari graph 6 agen (tanpa chatbot, tanpa penjelasan LLM)."}
     try:
         trace = world_trace.trace_patient(single_graph(), {"patient_id": patient_id, "raw_input": dict(raw)})
     except Exception as exc:  # graph lokal; tidak diharapkan gagal
         return user, {**entry, "error": f"Graph gagal memproses pasien ({type(exc).__name__})."}
     final = trace["final"]
+    entry["path"] = list(trace["path"])
+    entry["messages"] = list(final.get("agent_messages") or [])
+    entry["functions"] = list(final.get("supermen_path") or [])
     entry["result"] = {
         "patient_id": patient_id, "risk_category": final.get("risk_category"),
         "probability_rf": final.get("probability_rf"), "imputed_fields": final.get("imputed_fields") or [],
         "recommendation": final.get("recommendation"), "report": final.get("report"),
-        "supermen_path": trace["path"],
+        "supermen_path": list(final.get("supermen_path") or []),
     }
     return user, entry
 
@@ -367,7 +371,8 @@ def world_history(history: list[dict]) -> str:
     for entry in history:
         if entry.get("role") != "assistant":
             continue
-        item = {key: entry.get(key) for key in ("id", "role", "path", "collected", "error")}
+        item = {key: entry.get(key) for key in ("id", "role", "path", "collected", "error",
+                                                "messages", "functions")}
         if entry.get("result"):
             item["result"] = {"patient_id": entry["result"].get("patient_id")}
         slim.append(item)
@@ -401,17 +406,24 @@ def graph_values() -> dict:
 def run_turn(text: str) -> dict:
     """Kirim satu pesan ke graph. Error dikembalikan sebagai pesan ramah."""
     graph = st.session_state.graph
-    entry: dict = {"id": uuid.uuid4().hex, "role": "assistant", "path": []}
+    entry: dict = {"id": uuid.uuid4().hex, "role": "assistant", "path": [], "messages": [],
+                   "functions": []}
     try:
         for update in graph.stream(
             {"messages": [{"role": "user", "content": text}]}, graph_config(), stream_mode="updates"
         ):
             entry["path"].extend(update)
-            # Data terkumpul saat giliran ini (sebelum dikosongkan setelah hasil), untuk
-            # memutar ulang jejak pesan di denah kolom kanan.
-            change = update.get("chat_intake")
-            if isinstance(change, dict) and "collected_input" in change:
-                entry["collected"] = dict(change["collected_input"] or {})
+            for change in update.values():
+                if not isinstance(change, dict):
+                    continue
+                # Pesan agen langkah ini dan fungsi lama yang dipanggilnya.
+                for message in change.get("agent_messages") or []:
+                    entry["messages"].append(dict(message))
+                    entry["functions"] += [part["function"] for part in message.get("parts") or []]
+                # Data terkumpul saat giliran ini (sebelum dikosongkan setelah hasil), untuk
+                # memutar ulang jejak pesan di denah kolom kanan.
+                if "collected_input" in change and "collected" not in entry:
+                    entry["collected"] = dict(change["collected_input"] or {})
     except RuntimeError as exc:
         # Pesan dari chat_graph sudah ramah (kunci belum ada/ditolak, model Groq).
         return {**entry, "error": str(exc)}
@@ -428,7 +440,7 @@ def run_turn(text: str) -> dict:
 
     values = graph_values()
     entry["content"] = values["messages"][-1].text
-    if "run_supermen" in entry["path"]:
+    if world_trace.processed_patient(entry["path"]):
         # Hasil giliran ini saja, langsung dari state graph.
         entry["result"] = {
             key: values.get(key)
@@ -542,18 +554,18 @@ def render_result_card(result: dict, key: str) -> None:
 
 
 def render_path(path: list[str], supermen_path: list[str] | None = None) -> None:
+    """Jalur agen (6 agen) dan urutan fungsi lama yang dipanggil agen pada giliran ini."""
     def chip(node: str) -> str:
         return f'<span class="sm-step">{html.escape(node)}</span>'
 
-    parts = []
-    for node in path:
-        parts.append(chip(node))
-        if node == "run_supermen" and supermen_path:
-            inner = '<span class="sm-sep">›</span>'.join(chip(n) for n in supermen_path)
-            parts[-1] += f'<span class="sm-sep">(</span>{inner}<span class="sm-sep">)</span>'
-    steps = '<span class="sm-sep">›</span>'.join(parts)
+    steps = '<span class="sm-sep">›</span>'.join(chip(n) for n in path)
+    inner = ""
+    if supermen_path:
+        names = '<span class="sm-sep">›</span>'.join(chip(n) for n in supermen_path)
+        inner = f'<div class="sm-path"><span>Fungsi</span>{names}</div>'
     st.markdown(
-        f'<div class="sm-path"><span>Jalur agen</span>{steps}</div>', unsafe_allow_html=True
+        f'<div class="sm-path notranslate" translate="no"><span>Jalur agen</span>{steps}</div>{inner}',
+        unsafe_allow_html=True,
     )
 
 
@@ -571,7 +583,7 @@ def render_assistant(entry: dict) -> None:
         main_text = entry["content"].split(REPORT_MARKER, 1)[0].strip()
         if main_text:
             st.markdown(as_markdown(main_text))
-        if entry.get("path", [])[-1:] == ["out_of_scope"]:
+        if "out_of_scope" in (entry.get("functions") or []):
             # Teks penolakan menyebut tombol ini; kartu sambutan sudah tidak tampil.
             st.button(
                 "Cek risiko pasien",
@@ -597,23 +609,19 @@ def render_assistant(entry: dict) -> None:
         # jalur agen, dan denah); SVG graphviz lama tertahan di browser dan membuat memori naik.
         if result and not auto_demo.running(st.session_state):
             with st.expander("Lihat alur agen", icon=":material/account_tree:"):
-                passed = []
-                for node in entry["path"]:
-                    passed.append(node)
-                    if node == "run_supermen":  # urutan sebenarnya: sub-graph di dalam run_supermen
-                        passed += list(result.get("supermen_path") or [])
+                passed = list(entry["path"])
                 webui.flow_chart(
                     highlight=passed,
                     compact=True,
                     alt="Alur agen pesan ini: " + " > ".join(passed),
                 )
-                st.caption("Node berwarna dilewati pesan ini; node samar tidak dilewati.")
+                st.caption("Agen berwarna dilewati pesan ini; agen samar tidak dilewati.")
     if entry.get("path"):
-        render_path(entry["path"], (entry.get("result") or {}).get("supermen_path"))
+        render_path(entry["path"], entry.get("functions") or (entry.get("result") or {}).get("supermen_path"))
 
 
 def hold(entry: dict) -> None:
-    """Balasan run_supermen baru: tahan kartu hasil sampai pasien keluar di denah."""
+    """Balasan berisi hasil pasien: tahan kartu hasil sampai pasien keluar di denah."""
     if entry.get("result") and not entry.get("error"):
         st.session_state[HOLD_KEY] = entry["id"]
     else:

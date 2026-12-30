@@ -602,7 +602,9 @@ function singleMode(ctx, opts = {}) {
     el("polyline", { points: pts, fill: "none", stroke: "#FFFFFF", "stroke-width": 7, "stroke-linejoin": "round", opacity: 0.8 }, g);
     el("polyline", { points: pts, fill: "none", stroke: "#D9822B", "stroke-width": 3.2, "stroke-dasharray": "9 6", "stroke-linejoin": "round" }, g);
     const info = polyInfo(loop.points);
-    let best = info.segs[0];
+    // Penjaga: rute tanpa segmen (satu titik) tetap mendapat badge di titik itu.
+    const [px, py] = loop.points[0];
+    let best = info.segs[0] || { x1: px, y1: py, x2: px, y2: py, len: 0 };
     for (const s of info.segs) if (s.len > best.len) best = s;
     const badge = loopBadge(g, loop.round);
     // di seperempat segmen terpanjang dan sedikit di bawah garis, agar tidak menutupi pasien

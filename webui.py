@@ -194,19 +194,17 @@ def render_header() -> None:
 
 
 @st.cache_resource
-def structure_graphs():
-    """Graph asli untuk membaca struktur diagram (tanpa LLM dan tanpa menjalankan pasien).
+def structure_graph():
+    """Graph 6 agen asli untuk membaca struktur diagram (tanpa LLM, tanpa menjalankan pasien).
 
-    Graph supermen versi loop (11 node, 3 loop): objek yang sama dengan yang dibaca
-    LangSmith Studio (graph.graph), dibuat dengan build_graph(loops=True) seperti yang
-    dipakai sub-graph chat (chat_graph.py) dan main.py.
+    Objek yang sama dengan yang dibaca LangSmith Studio (agents/graph.py:graph) dan dipakai
+    chat, main.py, dan denah.
     """
-    from graph import graph as supermen_loop
+    from agents.graph import graph as agent_graph
 
-    return chat_graph.build_chat_graph(), supermen_loop
+    return agent_graph
 
 
 def flow_chart(*, highlight=None, active=None, compact=False, alt: str) -> None:
-    chat_g, sup_g = structure_graphs()
-    dot = flow_diagram.build_dot(chat_g, sup_g, highlight=highlight, active=active, compact=compact)
+    dot = flow_diagram.build_dot(structure_graph(), highlight=highlight, active=active, compact=compact)
     st.graphviz_chart(dot, width="stretch", alt=alt)

@@ -1,4 +1,13 @@
-"""Orkestrasi Supermen: node LangGraph berbagi satu PatientState.
+"""Graph 11 node lama (fase 7). Sejak fase 8 dipertahankan TANPA DIUBAH sebagai alat uji.
+
+CLI (main.py, chat_cli.py), halaman web, dan LangSmith Studio memakai graph 6 agen di
+agents/graph.py. Graph 6 agen memanggil fungsi node yang sama, penghitung putaran
+(count_repair, ...), dan router di file ini (route_after_intake_loop, ...), sehingga
+build_graph() di sini menjadi pembanding: tes milik Niken dan Devina
+(test_evaluation, test_repair, test_reviewer) memeriksa urutan node lama lewat
+build_graph(), dan tests/test_agents.py memastikan kedua graph memberi angka identik.
+
+Orkestrasi lama: node LangGraph berbagi satu PatientState.
 
 loops=False: enam node linear (perilaku lama, dijaga tes regresi).
 loops=True : ditambah tiga loop umpan balik antar-agen:
@@ -308,7 +317,6 @@ def build_graph(
     return builder.compile()
 
 
-# Objek yang dibaca LangSmith Studio (langgraph.json -> ./graph.py:graph).
-# Membuat graph tidak menjalankan pasien dan tidak memuat model.
-# Versi loop (11 node, 3 loop): semua node asli Niken dan Devina sudah tersedia.
+# Graph 11 node lama (versi loop) untuk tes dan pembanding. Studio memakai
+# agents/graph.py (langgraph.json). Membuat graph tidak menjalankan pasien.
 graph = build_graph(loops=True)

@@ -2,7 +2,7 @@
 
 Urutan kasus:
 1-5. Pasien contoh, masing-masing satu masalah (data kurang, dekat ambang, imputasi,
-     salah satuan, tidak valid). Pesannya diketik otomatis lalu dikirim ke supermen_chat asli.
+     salah satuan, tidak valid). Pesannya diketik otomatis lalu dikirim ke graph 6 agen asli.
 6.   Penutup: satu pertanyaan umum dan satu pertanyaan di luar cakupan.
 7+.  Tanpa batas: pasien dataset UCI (299 pasien, urutan acak seed 42; setelah habis
      diacak ulang). Setiap pasien diberi skenario masalah data deterministik (pola per 6
@@ -65,8 +65,8 @@ SCENARIO_CYCLE = ("lengkap", "kurang_dilengkapi", "lengkap", "salah_satuan", "ku
 @dataclass(frozen=True)
 class Step:
     text: str
-    expect: str                         # node chat yang diharapkan di jalur balasan
-    direct: bool = False                # kirim langsung ke graph supermen (tanpa chatbot)
+    expect: str                         # cabang chat yang diharapkan (route_after_chat_intake)
+    direct: bool = False                # kirim langsung ke graph 6 agen (tanpa chatbot)
     raw: dict | None = None             # atribut yang disebut pesan ini (langsung: 11 atribut)
 
 

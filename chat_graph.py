@@ -1,10 +1,9 @@
-"""Chatbot Supermen: agen percakapan di depan graph "supermen" (versi loop: 11 node, 3 loop).
+"""Fungsi percakapan Supermen, dipanggil oleh graph 6 agen (agents/graph.py).
 
-Alur graph "supermen_chat":
-    chat_intake -> general_answer                      (pertanyaan tentang Supermen)
-    chat_intake -> out_of_scope                        (di luar cakupan, tanpa LLM)
-    chat_intake -> ask_missing                         (data belum cukup)
-    chat_intake -> run_supermen -> chat_response       (data cukup)
+Fase 8: graph "supermen_chat" lama digabung ke graph 6 agen:
+    Agen Penerima: chat_intake, lalu general_answer / out_of_scope / ask_missing (selesai),
+                   atau patient_input + intake (data cukup) -> agen berikutnya
+    Agen Laporan : ... report/reviewer, lalu chat_response (balasan hasil ke pengguna)
 
 Aturan:
 - Chatbot hanya melayani prioritas risiko pasien gagal jantung. Pesan yang bukan
@@ -22,7 +21,7 @@ Aturan:
 
 LLM (ChatGroq lewat LangChain) hanya dipakai untuk memahami bahasa awam dan
 menulis kalimat ramah. Probabilitas dan kategori risiko selalu berasal dari
-graph "supermen" (Random Forest) dan disisipkan oleh kode, bukan oleh LLM.
+model Random Forest (Agen Prediksi) dan disisipkan oleh kode, bukan oleh LLM.
 """
 import os
 import re
@@ -32,7 +31,6 @@ from typing import Annotated, Any, Literal, TypedDict
 
 from dotenv import load_dotenv
 from langchain_core.messages import AIMessage, AnyMessage, HumanMessage, SystemMessage
-from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import add_messages
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -190,16 +188,17 @@ SYSTEM_FACTS = """FAKTA SUPERMEN (satu-satunya sumber jawaban):
   (risiko rendah); di atas 60% = HIGH (risiko tinggi, prioritaskan peninjauan);
   30% sampai 60% = UNCERTAIN (belum pasti, perlu peninjauan tenaga kesehatan);
   REVIEW = data tidak valid sehingga prediksi tidak dijalankan sampai diperbaiki.
-- Alur agen (LangGraph): chat_intake membaca pesan; general_answer menjawab
-  pertanyaan tentang sistem; out_of_scope menolak pertanyaan di luar cakupan;
-  ask_missing menanyakan data kurang; run_supermen menjalankan agen intake
-  (validasi), cleaning (imputasi), classification (Random Forest), triage
-  (ambang 30% dan 60%), recommendation, dan report; chat_response menyusun balasan.
-- Loop tanpa LLM: repair memperbaiki satuan yang jelas salah (fraksi ejeksi 0,2
-  menjadi 20%; kreatinin umol/L menjadi mg/dL); evaluator menilai keyakinan
-  (TINGGI/SEDANG/RENDAH); pasien dekat ambang diuji ulang oleh simulation paling
-  banyak 2 putaran; reviewer memeriksa laporan, paling banyak 2 revisi, lalu
-  laporan aman. Loop tidak pernah menurunkan kategori HIGH.
+- Alur agen (LangGraph, 6 agen): Agen Penerima membaca pesan, menjawab
+  pertanyaan tentang sistem, menolak pertanyaan di luar cakupan, menanyakan data
+  kurang, dan memvalidasi data; Agen Data menyiapkan data (imputasi); Agen
+  Prediksi menjalankan Random Forest; Agen Triase menentukan kategori (ambang 30%
+  dan 60%); Agen Evaluasi menilai keyakinan; Agen Laporan menyusun rekomendasi,
+  laporan, dan balasan.
+- Loop tanpa LLM: Agen Penerima memperbaiki satuan yang jelas salah (fraksi ejeksi
+  0,2 menjadi 20%; kreatinin umol/L menjadi mg/dL); Agen Evaluasi menilai keyakinan
+  (TINGGI/SEDANG/RENDAH) dan meminta uji ulang simulasi untuk pasien dekat ambang,
+  paling banyak 2 putaran; Agen Laporan memeriksa laporannya, paling banyak 2
+  revisi, lalu laporan aman. Loop tidak pernah menurunkan kategori HIGH.
 - Gagal jantung (pengertian umum): keadaan ketika jantung tidak mampu memompa
   darah sebanyak yang dibutuhkan tubuh. Fraksi ejeksi yang rendah berarti bilik
   kiri memompa lebih sedikit darah setiap denyut. Supermen tidak mendiagnosis
@@ -416,18 +415,29 @@ def _call_llm(fn: Callable[[], Any]) -> Any:
         ) from exc
 
 
-# ---------- perakitan graph ----------
+# ---------- fungsi agen percakapan ----------
 
-def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_notices=True):
-    """Rakit graph supermen_chat.
+def patient_input(state: ChatState) -> dict[str, Any]:
+    """patient_id dan raw_input untuk pasien dari chat (dulu bagian run_supermen).
+
+    Nomor pasien baru dipakai sampai ada hasil akhir; perbaikan setelah REVIEW tetap
+    memakai ID yang sama. Atribut kosong dikirim sebagai None: intake (Devina) dan
+    cleaning (Niken) yang memutuskan validasi dan imputasinya.
+    """
+    collected = state.get("collected_input") or {}
+    return {
+        "patient_id": f"CHAT-{state.get('patient_count', 0) + 1:03d}",
+        "raw_input": {name: collected.get(name) for name in FEATURES},
+    }
+
+
+def make_chat_functions(llm=None, include_notices=True) -> dict[str, Callable[[ChatState], ChatState]]:
+    """Fungsi percakapan yang dipanggil Agen Penerima dan Agen Laporan (agents/).
 
     llm: model chat LangChain; default ChatGroq dibuat saat pertama dipakai.
-    supermen_graph: graph supermen; default build_graph(loops=True) dari graph.py (ketat).
-    checkpointer: untuk CLI/tes. Studio menyediakan penyimpanan thread sendiri.
     include_notices: False untuk halaman web. Balasan tanpa penafian, paragraf
         kemampuan hanya jika ditanya, dan jawaban hasil tanpa baris angka
         (kartu hasil di halaman web membaca angka langsung dari state).
-        Routing, sub-graph, dan isi state tidak berubah.
     """
     cache: dict[str, Any] = {}
 
@@ -437,15 +447,6 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
         if "llm" not in cache:
             cache["llm"] = make_llm()
         return cache["llm"]
-
-    def get_supermen():
-        if supermen_graph is not None:
-            return supermen_graph
-        if "supermen" not in cache:
-            from graph import build_graph
-
-            cache["supermen"] = build_graph(loops=True)
-        return cache["supermen"]
 
     def chat_intake(state: ChatState) -> ChatState:
         messages = state.get("messages", [])
@@ -509,29 +510,6 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
             lines.append(DISCLAIMER)
         return {"messages": [AIMessage("\n".join(lines))], "missing_asked": True}
 
-    def run_supermen(state: ChatState) -> ChatState:
-        # Nomor pasien baru dipakai sampai ada hasil akhir; perbaikan setelah
-        # REVIEW tetap memakai ID yang sama.
-        patient_id = f"CHAT-{state.get('patient_count', 0) + 1:03d}"
-        collected = state.get("collected_input") or {}
-        # Atribut kosong dikirim sebagai None: intake (Devina) dan cleaning (Niken)
-        # yang memutuskan validasi dan imputasinya.
-        raw_input = {name: collected.get(name) for name in FEATURES}
-        result, path = run_subgraph(
-            get_supermen(), {"patient_id": patient_id, "raw_input": raw_input}
-        )
-        return {
-            "supermen_path": path,
-            "patient_id": patient_id,
-            "is_valid": result.get("is_valid"),
-            "validation_notes": result.get("validation_notes", []),
-            "imputed_fields": result.get("imputed_fields", []),
-            "probability_rf": result.get("probability_rf"),
-            "risk_category": result["risk_category"],
-            "recommendation": result.get("recommendation", ""),
-            "report": result.get("report", ""),
-        }
-
     def chat_response(state: ChatState) -> ChatState:
         category = state["risk_category"]
         recommendation = state.get("recommendation", "")
@@ -593,33 +571,17 @@ def build_chat_graph(llm=None, supermen_graph=None, checkpointer=None, include_n
             "patient_count": state.get("patient_count", 0) + 1,
         }
 
-    builder = StateGraph(ChatState)
-    builder.add_node("chat_intake", chat_intake)
-    builder.add_node("general_answer", general_answer)
-    builder.add_node("out_of_scope", out_of_scope)
-    builder.add_node("ask_missing", ask_missing)
-    builder.add_node("run_supermen", run_supermen)
-    builder.add_node("chat_response", chat_response)
-
-    builder.add_edge(START, "chat_intake")
-    builder.add_conditional_edges(
-        "chat_intake",
-        route_after_chat_intake,
-        {
-            "general_answer": "general_answer",
-            "out_of_scope": "out_of_scope",
-            "ask_missing": "ask_missing",
-            "run_supermen": "run_supermen",
-        },
-    )
-    builder.add_edge("run_supermen", "chat_response")
-    builder.add_edge("general_answer", END)
-    builder.add_edge("out_of_scope", END)
-    builder.add_edge("ask_missing", END)
-    builder.add_edge("chat_response", END)
-    return builder.compile(checkpointer=checkpointer)
+    return {
+        "chat_intake": chat_intake, "general_answer": general_answer,
+        "out_of_scope": out_of_scope, "ask_missing": ask_missing,
+        "chat_response": chat_response,
+    }
 
 
-# Objek yang dibaca LangSmith Studio (langgraph.json -> ./chat_graph.py:graph).
-# Tidak membuat LLM dan tidak memuat model saat import.
-graph = build_chat_graph()
+def build_chat_graph(llm=None, checkpointer=None, include_notices=True, nodes=None):
+    """Nama lama untuk graph 6 agen (agents/graph.py). Percakapan sudah digabung:
+    Agen Penerima membaca pesan, Agen Laporan menyusun balasan hasil."""
+    from agents.graph import build_agent_graph
+
+    return build_agent_graph(llm=llm, checkpointer=checkpointer,
+                             include_notices=include_notices, nodes=nodes)

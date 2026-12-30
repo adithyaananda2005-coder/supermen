@@ -5,10 +5,23 @@ Prototype akademik prioritisasi risiko pasien gagal jantung.
 Tim: Adithya, Niken, dan Devina. Framework: LangGraph dan LangChain.
 Sistem ini bukan alat diagnosis atau keputusan klinis.
 
-## Status (Fase 7 selesai)
+## Status (Fase 8: 6 agen)
 
-Semua node sudah asli; tidak ada lagi node STUB di web, chat, Studio, atau main.py.
-Graph `supermen` berisi 11 node dengan 3 loop tanpa LLM:
+Graph produk (`agents/graph.py`) berisi **6 agen** dengan 3 loop. Setiap agen adalah
+pembungkus yang memanggil fungsi node lama tanpa mengubahnya (urutan sama dengan
+graph 11 node lama, sehingga semua angka identik):
+
+| Agen | Fungsi lama yang dipanggil | Loop | Pemilik fungsi |
+|---|---|---|---|
+| Penerima | chat_intake, general_answer, out_of_scope, ask_missing, intake, repair | perbaikan data (Penerima -> Penerima, maks 1) | Devina + Adithya (chat) |
+| Data | cleaning | | Niken |
+| Prediksi | classification (Random Forest) | | Niken |
+| Triase | triage | | Adithya |
+| Evaluasi | evaluator, simulation | uji ulang simulasi (Evaluasi -> Triase, maks 2) | Niken |
+| Laporan | recommendation, report, reviewer, safe_report, chat_response | revisi laporan (Laporan -> Laporan, maks 2) | Devina (+ Adithya: chat_response) |
+
+`graph.build_graph()` (11 node) dipertahankan tanpa diubah sebagai alat uji dan
+pembanding (`tests/test_agents.py`). Detail fase 7 (node lama):
 
 | Loop | Node | Batas | Pemilik |
 |---|---|---|---|
@@ -43,9 +56,9 @@ RENDAH 8, tidak ada LOW yang naik ke UNCERTAIN (`models/population_eval.json`).
 Runner:
 
 ```powershell
-.\.venv\Scripts\python.exe main.py                       # graph loop, 6 pasien (lihat di bawah)
-.\.venv\Scripts\python.exe main.py --messages --save docs/hasil_main_loop.txt
-.\.venv\Scripts\python.exe main.py --no-loop --save docs/hasil_main.txt   # graph linear 6 node
+.\.venv\Scripts\python.exe main.py                       # 6 agen + 3 loop, 6 pasien (lihat di bawah)
+.\.venv\Scripts\python.exe main.py --messages --save docs/hasil_main_loop_6agen.txt
+.\.venv\Scripts\python.exe main.py --no-loop --save docs/hasil_main_6agen.txt   # 6 agen tanpa loop
 .\.venv\Scripts\python.exe main.py --input examples/patient_valid.json
 .\.venv\Scripts\python.exe main.py --demo                # STUB, hanya uji routing
 ```
@@ -53,7 +66,8 @@ Runner:
 Tanpa argumen, main.py menjalankan P001, P002-INVALID, UJI-282 (dekat ambang,
 simulasi 2 putaran, keyakinan RENDAH), P001-IMPUTASI (EF dan kreatinin kosong,
 0.3577 UNCERTAIN), P003-REPAIR (EF 0.20) dan P004-KREATININ (168 umol/L).
-`--no-loop` identik byte demi byte dengan `docs/hasil_main.txt`. Jika
+`--no-loop` sama dengan `docs/hasil_main.txt` (graph linear lama) kecuali baris
+"Jalur" yang kini berisi nama agen (`docs/hasil_main_6agen.txt`). Jika
 `prepare_evaluation.py` belum dijalankan, simulasi menghitung kuartil dan
 LogReg di memori (hasil sama, lebih lambat).
 
@@ -61,7 +75,7 @@ Web (offline, tanpa CDN) dan Studio:
 
 ```powershell
 .\.venv\Scripts\streamlit.exe run app.py
-.\.venv\Scripts\langgraph.exe dev   # Studio: graph supermen (versi loop) dan supermen_chat
+.\.venv\Scripts\langgraph.exe dev   # Studio: graph supermen (6 agen, 3 loop, termasuk chat)
 ```
 
 Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
@@ -70,13 +84,13 @@ Baca [penjelasan kode Adithya](docs/PANDUAN_ADITHYA.md),
 [hasil verifikasi](docs/VERIFIKASI_ADITHYA.md).
 Dependensi utama branch ini dipin ke versi yang diuji pada Python 3.14.2.
 
-## Chatbot supermen_chat
+## Chatbot (Agen Penerima dan Agen Laporan)
 
-Agen percakapan di depan graph `supermen`. LLM Groq (lewat LangChain) membaca
-data pasien dari bahasa sehari-hari, menanyakan data yang kurang, lalu
-menjalankan graph `supermen` yang sama sebagai sub-graph. Probabilitas dan
-kategori selalu berasal dari Random Forest, bukan dikarang LLM. Alur dan aturan
-routing dijelaskan di awal [chat_graph.py](chat_graph.py).
+Percakapan sudah menjadi bagian graph 6 agen. Agen Penerima memakai LLM Groq
+(lewat LangChain) untuk membaca data pasien dari bahasa sehari-hari dan menanyakan
+data yang kurang; Agen Laporan menyusun balasan. Probabilitas dan kategori selalu
+berasal dari Random Forest (Agen Prediksi) dan Agen Triase, bukan dikarang LLM.
+Fungsi dan aturan routing chat ada di [chat_graph.py](chat_graph.py).
 
 1. Pasang dependensi: `.\.venv\Scripts\python.exe -m pip install -r requirements.txt`
    (menambah `langchain-groq`, `python-dotenv`, dan `streamlit`).
@@ -95,11 +109,11 @@ Mengobrol lewat terminal:
 Halaman web (Streamlit): `.\.venv\Scripts\streamlit.exe run app.py`, lalu buka
 http://localhost:8501. Halaman "Konsultasi" berisi chat, kartu hasil, dan panel
 data pasien. Halaman "Alur Sistem" menampilkan diagram agen yang dibaca dari
-graph asli (`flow_diagram.py`), tabel tugas tiap node, dan mode langkah demi
-langkah untuk presentasi.
+graph asli (`flow_diagram.py`), tabel tugas tiap agen, tabel "agen baru -> fungsi
+lama", dan mode langkah demi langkah untuk presentasi.
 
 Tab Chat di LangSmith Studio: jalankan `.\.venv\Scripts\langgraph.exe dev`,
-buka URL Studio yang dicetak, pilih graph `supermen_chat`, lalu buka tab Chat.
+buka URL Studio yang dicetak, pilih graph `supermen`, lalu buka tab Chat.
 Satu thread Studio sama dengan satu percakapan; buat thread baru untuk pasien
 dari awal. Tes chatbot (`tests/test_chat.py`) memakai LLM palsu dan tidak
 memanggil Groq.

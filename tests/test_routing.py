@@ -118,10 +118,10 @@ def test_graph_studio_punya_enam_node_dan_cabang():
     assert "intake -.-> recommendation" in mermaid
 
 
-def test_langgraph_json_menunjuk_graph_py():
+def test_langgraph_json_menunjuk_graph_6_agen():
     config = json.loads((ROOT / "langgraph.json").read_text(encoding="utf-8"))
-    # supermen_chat (chat_graph.py) diuji di tests/test_chat.py.
-    assert config["graphs"]["supermen"] == "./graph.py:graph"
+    # Fase 8: satu graph (chat sudah digabung ke Agen Penerima dan Agen Laporan).
+    assert config["graphs"] == {"supermen": "./agents/graph.py:graph"}
 
 
 # ---------- pasien contoh di main.py ----------

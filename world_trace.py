@@ -1,13 +1,12 @@
 """Data untuk denah rumah sakit di Konsultasi: jejak eksekusi graph -> dunia yang bergerak.
 
-Semua yang digambar berasal dari graph yang benar-benar dijalankan: urutan node
+Semua yang digambar berasal dari graph yang benar-benar dijalankan: urutan agen
 dari stream "updates", isi State dari stream "values", dan pesan dari
-agent_messages (graph loop) atau dari build_message atas State sebelum/sesudah
-setiap langkah (graph linear dan jejak Konsultasi). Tidak ada skrip animasi
-yang ditulis tangan: siapa berjalan ke mana dan kapan dihitung di sini.
+agent_messages (satu pesan per langkah agen). Tidak ada skrip animasi yang ditulis
+tangan: siapa berjalan ke mana dan kapan dihitung di sini.
 
-Semua mode memakai graph loop dengan node asli (11 node, 3 loop): pasien contoh,
-populasi, dan putar ulang Konsultasi (graph yang sama dengan sub-graph supermen_chat).
+Fase 8: graph 6 agen (agents/graph.py) dengan 3 loop. Denah = lobi + 6 ruang agen:
+pasien contoh, populasi, dan putar ulang Konsultasi memakai graph yang sama.
 """
 from __future__ import annotations
 
@@ -23,68 +22,54 @@ from typing import Any
 
 import pandas as pd
 
-from agent_messages import ROUND_FIELD, USER, build_message
+from agent_messages import AGENT_LABELS, AGENT_ROUND_FIELD, USER, build_agent_message
 from schema import FEATURES, RECURSION_LIMIT
 
 # ---------- tata letak denah (satuan viewBox SVG) ----------
-# Ruangan 4 kolom x 3 baris. Di bawah setiap baris ada koridor mendatar; di antara
+# Ruangan 4 kolom x 2 baris. Di bawah setiap baris ada koridor mendatar; di antara
 # kolom ada koridor tegak. Pintu setiap ruangan ada di dinding bawah, menghadap
 # koridor di bawahnya. Semua rute berjalan lewat pintu dan koridor (siku-siku).
 
-VIEW_W, VIEW_H = 1180, 712
+VIEW_W = 1180
 ROOM_W, ROOM_H = 250, 150
 CORRIDOR = 44
 COL_X = (24, 318, 612, 906)
-ROW_Y = (36, 230, 424)
-CORRIDOR_Y = tuple(y + ROOM_H + CORRIDOR / 2 for y in ROW_Y)          # 208, 402, 596
+ROW_Y = (36, 230)
+CORRIDOR_Y = tuple(y + ROOM_H + CORRIDOR / 2 for y in ROW_Y)          # 208, 402
 GAP_X = tuple(x + ROOM_W + CORRIDOR / 2 for x in COL_X[:-1])           # 296, 590, 884
 BUILDING = {"x": 12, "y": 24, "w": VIEW_W - 24, "h": ROW_Y[-1] + ROOM_H + CORRIDOR - 24 + 4}
-EXIT_AREA = {"x": 24, "y": 630, "w": VIEW_W - 48, "h": 74}
+EXIT_AREA = {"x": 24, "y": ROW_Y[-1] + ROOM_H + CORRIDOR + 12, "w": VIEW_W - 48, "h": 74}
+VIEW_H = EXIT_AREA["y"] + EXIT_AREA["h"] + 8
 DOOR_W = 34
 
-# Rumah sakit jantung (poli jantung / kardiologi). Nama ruangan bertema jantung,
-# node graph tetap ditulis di setiap ruangan.
+# Rumah sakit jantung: lobi + satu ruangan per agen. Nama agen ditulis di setiap ruangan.
+# Petugas adalah agen perangkat lunak (bukan dokter).
 # node -> (kolom, baris, baris nama, subjudul, peran, petugas, seragam, perabot)
 ROOM_LAYOUT = {
-    "entry": (0, 0, ("Lobi Poli Jantung", "Meja Informasi"), "", "lobi",
-              "Petugas meja informasi", "#4E7C8A", "lobby"),
-    "intake": (1, 0, ("Pendaftaran", "Poli Jantung"), "", "validasi",
-               "Resepsionis poli jantung", "#2F5D8A", "registration"),
-    "cleaning": (2, 0, ("Laboratorium Darah",), "kreatinin, natrium, CPK, trombosit", "validasi",
-                 "Analis lab", "#F4F4F0", "lab"),
-    "classification": (3, 0, ("Ruang AI Prediksi", "Risiko Gagal Jantung"), "", "prediksi",
-                       "Petugas data AI", "#1F4E4B", "server"),
-    "repair": (0, 1, ("Perbaikan Data", "Rekam Medis"), "", "validasi",
-               "Petugas rekam medis", "#3D6890", "workbench"),
-    "simulation": (1, 1, ("Ruang Simulasi Risiko",), "", "evaluasi",
-                   "Peneliti simulasi", "#6A4C93", "simscreen"),
-    "evaluator": (2, 1, ("Ruang Evaluasi", "Keyakinan"), "", "evaluasi",
-                  "Evaluator", "#55606A", "chart"),
-    "triage": (3, 1, ("Triase Kardiologi",), "", "keputusan",
-               "Perawat triase", "#2C8C7A", "nurse"),
-    "safe_report": (0, 2, ("Loket Laporan Aman",), "", "pelapor",
-                    "Petugas loket", "#7A6248", "counter"),
-    "reviewer": (1, 2, ("Peninjau Laporan",), "", "pelapor",
-                 "Peninjau laporan", "#8A5A6A", "review"),
-    "report": (2, 2, ("Administrasi Laporan",), "", "pelapor",
-               "Staf administrasi", "#B59A6A", "files"),
-    "recommendation": (3, 2, ("Ruang Rekomendasi", "Kardiolog"), "", "keputusan",
-                       "Kardiolog", "#0F6E6A", "advice"),
+    "entry": (0, 0, ("Lobi Poli Jantung", "Pintu Masuk"), "", "lobi",
+              "Pengguna menunggu di lobi", "#4E7C8A", "lobby"),
+    "penerima": (1, 0, ("Agen Penerima", "Pendaftaran & Informasi"), "", "validasi",
+                 "Petugas penerima", "#2F5D8A", "registration"),
+    "data": (2, 0, ("Agen Data", "Laboratorium Data"), "imputasi atribut kosong", "validasi",
+             "Analis data", "#F4F4F0", "lab"),
+    "prediksi": (3, 0, ("Agen Prediksi", "Ruang AI Random Forest"), "", "prediksi",
+                 "Petugas model AI", "#1F4E4B", "server"),
+    "laporan": (1, 1, ("Agen Laporan", "Administrasi Laporan"), "", "pelapor",
+                "Staf laporan", "#B59A6A", "files"),
+    "evaluasi": (2, 1, ("Agen Evaluasi", "Keyakinan & Simulasi"), "", "evaluasi",
+                 "Evaluator", "#6A4C93", "chart"),
+    "triase": (3, 1, ("Agen Triase", "Triase Kardiologi"), "", "keputusan",
+               "Petugas triase", "#2C8C7A", "nurse"),
 }
 
-# Agen percakapan (Konsultasi): meja informasi di lobi menerima pesan, menjawab
-# pertanyaan sistem, menolak pesan di luar cakupan, dan menyampaikan hasil.
-# Permintaan data tambahan (ask_missing) disampaikan resepsionis di Pendaftaran.
-# Pengguna (orang yang mengetik di chat) berdiri di depan meja informasi.
-CHAT_NODES = ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "chat_response")
-STATIONARY_NODES = ("chat_intake", "general_answer", "out_of_scope", "chat_response")  # pasien tidak berpindah
-NODE_ROOM = {"chat_intake": "entry", "general_answer": "entry", "out_of_scope": "entry",
-             "chat_response": "entry", "ask_missing": "intake", USER: "entry"}
+# Pengguna (orang yang mengetik di chat) berdiri di lobi. Balasan Agen Penerima untuk
+# pesan yang bukan data pasien tidak memindahkan pasien (langkah dengan moves=False).
+NODE_ROOM = {USER: "entry"}
 
 # Warna ruangan per peran (desain sendiri, selaras dengan tema halaman).
 ROLE_STYLE = {
     "lobi": {"fill": "#F3F0E8", "accent": "#7D868B", "label": "Lobi"},
-    "validasi": {"fill": "#E9EFF5", "accent": "#3D6890", "label": "Validasi data"},
+    "validasi": {"fill": "#E9EFF5", "accent": "#3D6890", "label": "Penerimaan dan data"},
     "prediksi": {"fill": "#E2F0EE", "accent": "#0F6E6A", "label": "Prediksi Random Forest"},
     "evaluasi": {"fill": "#EEE9F5", "accent": "#6A4C93", "label": "Evaluasi keyakinan"},
     "keputusan": {"fill": "#FAF2DC", "accent": "#9A6B00", "label": "Keputusan"},
@@ -96,10 +81,9 @@ CATEGORY_COLORS = {
 }
 KIND_COLORS = {"request": "#2F6DB5", "feedback": "#D9822B", "decision": "#1D2A33", "info": "#7D868B"}
 KIND_LABELS = {"request": "permintaan", "feedback": "umpan balik", "decision": "keputusan", "info": "info"}
-BACK_EDGES = {("repair", "intake"), ("simulation", "triage"), ("reviewer", "report")}
-# Semua node loop sudah asli (Niken dan Devina); tidak ada lagi node STUB di web.
+BACK_EDGES = {("penerima", "penerima"), ("evaluasi", "triase"), ("laporan", "laporan")}
 STUB_NODES: tuple[str, ...] = ()
-LOOP_NAMES = {"repair_attempts": "perbaikan data", "simulation_round": "simulasi",
+LOOP_NAMES = {"repair_attempts": "perbaikan data", "simulation_round": "uji ulang simulasi",
               "review_round": "revisi laporan"}
 
 # ---------- waktu putar (detik pada kecepatan 1x) ----------
@@ -138,7 +122,7 @@ def rooms() -> list[dict[str, Any]]:
         cx = x + ROOM_W / 2
         style = ROLE_STYLE[role]
         result.append({
-            "node": node, "label": " ".join(lines), "lines": list(lines), "subtitle": subtitle,
+            "node": node, "label": lines[0], "lines": list(lines), "subtitle": subtitle,
             "role": role, "role_label": style["label"],
             "x": x, "y": y, "w": ROOM_W, "h": ROOM_H, "col": col, "row": row,
             "cx": cx, "cy": y + ROOM_H / 2,
@@ -215,6 +199,23 @@ def route(start: str, end: str, start_at: str = "spot", end_at: str = "spot") ->
     return _clean(points)
 
 
+def loop_route(room: str) -> list[Point]:
+    """Rute loop ke agen yang sama (perbaikan data, revisi laporan).
+
+    route(a, a) hanya satu titik, jadi jalur loop tidak terlihat. Di sini pasien keluar
+    lewat pintu, berputar pendek di koridor tepat di bawah ruangannya, lalu kembali ke
+    titiknya. Rute tidak masuk ruangan lain (diuji di tests/test_world.py).
+    """
+    place = places()[room_of(room)]
+    spot, door = place["spot"], place["door"]
+    y = CORRIDOR_Y[place["corridor"]]
+    inside = door["y"] - 14
+    x0, x1 = door["x"], door["x"] + 70
+    return [(spot["x"], spot["y"]), (spot["x"], inside), (x0, inside), (x0, y + 6),
+            (x1, y + 6), (x1, y - 6), (x0 + 8, y - 6), (x0 + 8, inside),
+            (spot["x"], inside), (spot["x"], spot["y"])]
+
+
 def route_length(points: Sequence[Point]) -> float:
     return sum(math.dist(p, q) for p, q in zip(points, points[1:]))
 
@@ -253,24 +254,20 @@ def _world(mode: str) -> dict[str, Any]:
 # ---------- graph untuk halaman ----------
 
 def build_single_graph():
-    """Graph loop dengan semua node asli (11 node, 3 loop)."""
-    from graph import build_graph
+    """Graph 6 agen dengan 3 loop (agents/graph.py), fungsi asli."""
+    from agents.graph import build_agent_graph
 
-    return build_graph(loops=True)
+    return build_agent_graph()
 
 
 def build_population_graph():
-    """Graph loop asli: pasien dekat ambang ikut uji ketahanan."""
-    from graph import build_graph
-
-    return build_graph(loops=True)
+    """Graph 6 agen: pasien dekat ambang ikut uji ulang simulasi."""
+    return build_single_graph()
 
 
 def build_chat_supermen_graph():
-    """Graph yang sama dengan sub-graph supermen_chat (loop, node asli)."""
-    from graph import build_graph
-
-    return build_graph(loops=True)
+    """Graph 6 agen yang sama dengan chat (dipakai memutar ulang data pasien dari chat)."""
+    return build_single_graph()
 
 
 # ---------- pasien contoh ----------
@@ -377,11 +374,10 @@ def _message_point(node: str) -> str:
 def build_events(trace: dict[str, Any]) -> list[dict[str, Any]]:
     """Satu event per langkah graph, lengkap dengan pesan antaragen langkah itu.
 
-    Graph loop menulis agent_messages sendiri. Jejak chat menempelkan pesan itu ke
-    langkahnya (`message`), karena nomor langkah sub-graph berbeda dengan nomor di
-    jejak gabungan. Langkah tanpa pesan (agen chat, graph linear) disusun dengan
-    build_message dari State sebelum/sesudah langkah; penerimanya node berikutnya
-    di jalur, atau `pengguna` di akhir.
+    Graph 6 agen menulis agent_messages sendiri (satu per langkah). Jejak chat
+    menempelkan pesan tercatat ke langkahnya (`message`), karena nomor langkah di
+    jejak gabungan berbeda. Langkah tanpa pesan (jejak lama) disusun dengan
+    build_agent_message dari State sebelum/sesudah langkah.
     """
     recorded = {m["step"]: m for m in trace["final"].get("agent_messages") or []}
     path = trace["path"]
@@ -393,16 +389,18 @@ def build_events(trace: dict[str, Any]) -> list[dict[str, Any]]:
         if step.get("message"):
             message = {**step["message"], "receiver": receivers[index - 1], "step": index}
         else:
-            message = recorded.get(index) or build_message(node, before, state, receivers[index - 1], index)
+            message = recorded.get(index) or build_agent_message(
+                node, [], state, receivers[index - 1], index)
         visits[node] = visits.get(node, 0) + 1
-        field = ROUND_FIELD.get(node)
+        field = AGENT_ROUND_FIELD.get(node)
         events.append({
             "step": index,
             "node": node,
             "room": room_of(node),
             "from": previous,
-            "back_edge": (previous, node) in BACK_EDGES,
-            "moves": node not in STATIONARY_NODES,
+            # Giliran chat baru bukan loop, walaupun agennya sama dengan langkah sebelumnya.
+            "back_edge": (previous, node) in BACK_EDGES and not step.get("turn_start"),
+            "moves": bool(step.get("moves", True)),
             "round": int(state.get(field) or 0) if field else 0,
             "loop": LOOP_NAMES.get(field, ""),
             "visit": visits[node],
@@ -418,9 +416,8 @@ def schedule_events(events: list[dict[str, Any]], seconds: float = SECONDS_PER_M
                     exit_at_end: bool = True) -> dict[str, Any]:
     """Tambahkan waktu dan rute ke setiap event; kembalikan jalan terakhir, loop, dan durasi.
 
-    Pasien berjalan dari ruangan tempatnya berada ke ruangan langkah ini; langkah agen
-    chat di meja informasi (STATIONARY_NODES) tidak memindahkan pasien, jadi pasien yang
-    menunggu di Pendaftaran tetap di sana. Amplop berjalan dari pengirim ke penerima.
+    Pasien berjalan dari ruangan tempatnya berada ke ruangan langkah ini; balasan Agen
+    Penerima untuk pesan yang bukan data pasien (moves=False) tidak memindahkan pasien. Amplop berjalan dari pengirim ke penerima.
     Keduanya lewat koridor. Pasien ke pintu keluar hanya jika `exit_at_end`.
     """
     loops = []
@@ -434,7 +431,8 @@ def schedule_events(events: list[dict[str, Any]], seconds: float = SECONDS_PER_M
         walk_start = 0.0 if k == 0 else events[k - 1]["t"]["send"]
         event["walk"] = {
             "from": here, "to": target,
-            "points": route(here, target),
+            "points": (loop_route(target) if event["back_edge"] and here == target
+                       else route(here, target)),
             "t0": round(walk_start, 3), "t1": event["t"]["arrive"],
             "back": event["back_edge"], "round": event["round"],
         }
@@ -495,7 +493,7 @@ def single_payload(graph, case: dict[str, Any]) -> dict[str, Any]:
     trace = trace_patient(graph, {"patient_id": case["patient_id"], "raw_input": case["raw_input"]})
     events = build_events(trace)
     patient = _patient_view(case["patient_id"], trace["final"])
-    return _single_world(events, patient, stub_nodes=list(STUB_NODES), source="graph loop (node asli)")
+    return _single_world(events, patient, stub_nodes=list(STUB_NODES), source="graph 6 agen (fungsi asli)")
 
 
 # ---------- jejak chat (Konsultasi) ----------
@@ -503,14 +501,36 @@ def single_payload(graph, case: dict[str, Any]) -> dict[str, Any]:
 def _turn(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {"id": entry.get("id"), "path": list(entry.get("path") or []),
             "collected": dict(entry.get("collected") or {}),
+            "messages": list(entry.get("messages") or []),
+            "functions": list(entry.get("functions") or []),
             "result": dict(entry["result"]) if entry.get("result") else None}
 
 
-def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> dict[str, Any]:
-    """Susun jejak chat: langkah agen chat + sub-graph supermen yang dijalankan ulang.
+def processed_patient(path: Sequence[str]) -> bool:
+    """Giliran yang memproses data pasien selalu berakhir di Agen Laporan."""
+    return "laporan" in path
 
-    Setiap giliran yang menjalankan supermen dijalankan ulang dengan graph loop asli
-    dan data yang terkumpul pada giliran itu (deterministik, sama dengan saat chat).
+
+def _chat_branch(turn: Mapping[str, Any]) -> str:
+    return next((f for f in turn.get("functions") or []
+                 if f in ("general_answer", "out_of_scope", "ask_missing")), "ask_missing")
+
+
+def _chat_only_message(turn: Mapping[str, Any], state: Mapping[str, Any]) -> dict[str, Any]:
+    branch = _chat_branch(turn)
+    calls = [("chat_intake", state, state, branch), (branch, state, state, USER)]
+    return build_agent_message("penerima", calls, state, USER, 0)
+
+
+def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> dict[str, Any]:
+    """Susun jejak chat: langkah agen per giliran.
+
+    Giliran yang memproses data pasien dijalankan ulang dengan graph 6 agen dan data
+    yang terkumpul pada giliran itu (input dict, deterministik, angka sama dengan saat
+    chat). Pesan yang tercatat saat chat (termasuk bagian chat Agen Penerima dan
+    balasan Agen Laporan) dipakai jika jumlah langkahnya sama. Giliran balasan Agen
+    Penerima saja menjadi satu langkah: pasien masuk dan menunggu di Agen Penerima jika
+    datanya kurang, dan tidak ada pasien yang berjalan untuk pertanyaan.
     Hasilnya berbentuk sama dengan trace_patient, ditambah `receivers` dan `turn_starts`.
     """
     steps: list[dict[str, Any]] = []
@@ -520,32 +540,29 @@ def chat_trace(graph, turns: Sequence[Mapping[str, Any]], patient_id: str) -> di
     supermen_path: list[str] = []
     for turn in turns:
         turn_starts.append(len(steps))
-        chat_state = {"collected_input": dict(turn["collected"])}
-        path = [n for n in turn["path"] if n in (*CHAT_NODES, "run_supermen")]
-        sub = None
-        if "run_supermen" in path:
+        recorded = list(turn.get("messages") or [])
+        if processed_patient(turn["path"]):
             raw = {name: turn["collected"].get(name) for name in FEATURES}
             sub = trace_patient(graph, {"patient_id": patient_id, "raw_input": raw})
-            final, supermen_path = sub["final"], sub["path"]
-        for position, node in enumerate(path):
-            following = path[position + 1] if position + 1 < len(path) else None
-            if node == "run_supermen":
-                sub_messages = {m["step"]: m for m in sub["final"].get("agent_messages") or []}
-                for i, step in enumerate(sub["steps"]):
-                    steps.append({**step, "message": sub_messages.get(i + 1)})
-                    receivers.append(sub["steps"][i + 1]["node"] if i + 1 < len(sub["steps"])
-                                     else following or USER)
-                continue
-            state = {**chat_state, **sub["final"]} if node == "chat_response" and sub else chat_state
-            steps.append({"node": node, "state": state})
-            if following == "run_supermen":
-                receivers.append(sub["path"][0] if sub["path"] else USER)
-            else:
-                receivers.append(following or USER)
+            final, supermen_path = sub["final"], list(sub["final"].get("supermen_path") or [])
+            own = {m["step"]: m for m in sub["final"].get("agent_messages") or []}
+            use_recorded = len(recorded) == len(sub["steps"])
+            for i, step in enumerate(sub["steps"]):
+                message = recorded[i] if use_recorded else own.get(i + 1)
+                steps.append({**step, "message": message, "turn_start": i == 0})
+                receivers.append(sub["steps"][i + 1]["node"] if i + 1 < len(sub["steps"]) else USER)
+            continue
+        state = {"collected_input": dict(turn["collected"])}
+        message = recorded[0] if recorded else _chat_only_message(turn, state)
+        # Data kurang: pasien masuk dan menunggu di Agen Penerima. Pertanyaan: tidak ada pasien.
+        moves = _chat_branch(turn) == "ask_missing"
+        steps.append({"node": "penerima", "state": state, "message": message, "moves": moves,
+                      "turn_start": True})
+        receivers.append(USER)
     return {
         "initial": {"collected_input": {}}, "steps": steps, "receivers": receivers,
         "path": [s["node"] for s in steps],
-        # Pesan sub-graph sudah menempel di langkahnya; nomornya tidak berlaku di jejak gabungan.
+        # Pesan sudah menempel di langkahnya; nomornya tidak berlaku di jejak gabungan.
         "final": {k: v for k, v in final.items() if k != "agent_messages"},
         "supermen_path": supermen_path,
         "turn_starts": turn_starts,
@@ -561,16 +578,16 @@ def chat_replay_request(history: Sequence[Mapping[str, Any]], index: int) -> dic
     entry = history[index]
     result = entry.get("result") or {}
     if not result or "collected" not in entry:
-        raise ValueError("Balasan ini tidak menjalankan supermen atau tidak menyimpan data jejak.")
+        raise ValueError("Balasan ini tidak memproses data pasien atau tidak menyimpan data jejak.")
     turns = []
     for earlier in reversed(history[:index]):
         if earlier.get("role") != "assistant":
             continue
         if earlier.get("result") or earlier.get("error"):
             break
-        if "ask_missing" in (earlier.get("path") or []):
-            turns.insert(0, {"path": list(earlier["path"]), "collected": dict(earlier.get("collected") or {})})
-    turns.append({"path": list(entry["path"]), "collected": dict(entry["collected"])})
+        if "ask_missing" in (earlier.get("functions") or []):
+            turns.insert(0, _turn(earlier))
+    turns.append(_turn(entry))
     return {
         "entry_id": entry.get("id"),
         "patient_id": result.get("patient_id"),
@@ -591,7 +608,7 @@ def replay_payload(graph, request: Mapping[str, Any]) -> dict[str, Any]:
     events = build_events(trace)
     return _single_world(
         events, _patient_view(request["patient_id"], trace["final"]),
-        source="Konsultasi (graph loop asli)", autoplay=True,
+        source="Konsultasi (graph 6 agen)", autoplay=True,
         replay={"supermen_path": trace["supermen_path"],
                 "matches": trace["supermen_path"] == list(request["supermen_path"])},
     )
@@ -601,7 +618,7 @@ def session_turns(history: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """Giliran pasien yang sedang dilayani: semua balasan sejak hasil terakhir.
 
     Balasan dengan hasil menutup segmen: hasil itu tetap tampil sampai pesan berikutnya,
-    lalu peta mulai dari lobi lagi. Pasien yang diminta melengkapi data (ask_missing)
+    lalu peta mulai dari lobi lagi. Pasien yang diminta melengkapi data (Agen Penerima)
     tetap orang yang sama sampai hasilnya keluar. "Pasien baru" mengosongkan riwayat.
     """
     segment: list[dict[str, Any]] = []
@@ -624,7 +641,7 @@ def session_payload(graph, history: Sequence[Mapping[str, Any]], next_patient_id
         return _single_world([], None, exit_at_end=False, **extra)
     trace = chat_trace(graph, turns, patient_id)
     events = build_events(trace)
-    finished = "run_supermen" in turns[-1]["path"]
+    finished = processed_patient(turns[-1]["path"])
     patient = None
     moving = [i for i, e in enumerate(events) if e["moves"]]
     payload = _single_world(events, None, exit_at_end=finished and bool(moving), autoplay=True, **extra)
@@ -642,15 +659,13 @@ def session_payload(graph, history: Sequence[Mapping[str, Any]], next_patient_id
 
 # ---------- pesan antaragen di kolom chat (Konsultasi) ----------
 
-CHAT_LABELS = {USER: "Pengguna", "chat_intake": "Meja Informasi", "general_answer": "Meja Informasi",
-               "out_of_scope": "Meja Informasi", "chat_response": "Meja Informasi"}
-
-
 def _who(node: str, room: str, labels: Mapping[str, str]) -> str:
     """Nama pengirim/penerima sama dengan yang dipakai denah (world.js `who`)."""
-    if node in CHAT_LABELS:
-        return CHAT_LABELS[node]
-    return "Pintu Keluar" if room == "exit" else labels.get(room, node)
+    if node == USER:
+        return "Pengguna"
+    if room == "exit":
+        return "Pintu Keluar"
+    return AGENT_LABELS.get(node) or labels.get(room, node)
 
 
 def agent_log(payload: Mapping[str, Any]) -> dict[str, list[dict[str, Any]]]:
@@ -845,7 +860,7 @@ def population_schedule(patients: list[dict[str, Any]], seed: int | None = None)
         key = f"{previous}>exit"
         routes.setdefault(key, route(previous, "exit"))
         done = t + route_length(routes[key]) / WALK_SPEED
-        colored = next((leg["end"] for leg in legs if leg["node"] == "triage"),
+        colored = next((leg["end"] for leg in legs if leg["node"] == "triase"),
                        legs[0]["end"] if legs else 0.0)
         plans.append({"legs": legs, "exit_route": key, "exit_depart": round(t, 3),
                       "done": round(done, 3), "colored_at": colored})

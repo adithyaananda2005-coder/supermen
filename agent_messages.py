@@ -1,8 +1,11 @@
-"""Pesan antaragen Supermen: template kalimat per agen, tanpa LLM.
+"""Pesan antaragen Supermen: template kalimat per fungsi, tanpa LLM.
 
-Pembungkus di graph.py memanggil build_message() setelah setiap node pada graph
-loop. Teks dibuat dari TEMPLATES; setiap angka di teks berasal dari `data`, dan
-`data` disalin dari State (sebelum/sesudah node berjalan).
+Fase 8: graph produk punya 6 agen (AGENTS). Setiap langkah agen menghasilkan satu
+pesan dari agen itu ke agen berikutnya (build_agent_message): kalimatnya gabungan
+kalimat fungsi lama yang dipanggil agen pada langkah itu (build_message per fungsi).
+graph.build_graph() lama (alat uji) masih memakai build_message per node.
+Teks dibuat dari TEMPLATES; setiap angka di teks berasal dari `data`, dan
+`data` disalin dari State (sebelum/sesudah fungsi berjalan).
 
 Cara mengedit kalimat (PR kecil per pemilik agen):
 - Ubah teks di TEMPLATES["<agen>"] saja. Nama placeholder {seperti_ini} jangan
@@ -19,11 +22,54 @@ from state import AgentMessage, MessageKind
 
 USER = "pengguna"  # penerima untuk pesan terakhir sebelum graph selesai
 
+# ---------- 6 agen (fase 8) ----------
+# nama node -> label, fungsi lama yang dipanggil (urutan), pemilik fungsi lama.
+AGENTS: dict[str, dict[str, Any]] = {
+    "penerima": {
+        "label": "Agen Penerima",
+        "functions": ("chat_intake", "general_answer", "out_of_scope", "ask_missing", "intake", "repair"),
+        "owner": "Devina (intake, repair) + Adithya (bagian chat)",
+        "task": "Membaca pesan, menjawab pertanyaan/menolak di luar cakupan, menanyakan data kurang, "
+                "memvalidasi 11 atribut, dan memperbaiki satuan yang jelas salah.",
+    },
+    "data": {
+        "label": "Agen Data", "functions": ("cleaning",), "owner": "Niken",
+        "task": "Menyiapkan data untuk model dan mengimputasi atribut kosong (median data latih).",
+    },
+    "prediksi": {
+        "label": "Agen Prediksi", "functions": ("classification",), "owner": "Niken",
+        "task": "Menghitung probabilitas DEATH_EVENT dengan Random Forest.",
+    },
+    "triase": {
+        "label": "Agen Triase", "functions": ("triage",), "owner": "Adithya",
+        "task": "Menentukan kategori LOW/UNCERTAIN/HIGH dari ambang 30% dan 60%, "
+                "dan menimbang hasil uji ulang simulasi.",
+    },
+    "evaluasi": {
+        "label": "Agen Evaluasi", "functions": ("evaluator", "simulation"), "owner": "Niken",
+        "task": "Menilai keyakinan (TINGGI/SEDANG/RENDAH) dan menjalankan uji ulang simulasi "
+                "untuk pasien dekat ambang.",
+    },
+    "laporan": {
+        "label": "Agen Laporan",
+        "functions": ("recommendation", "report", "reviewer", "safe_report", "chat_response"),
+        "owner": "Devina (+ Adithya: chat_response)",
+        "task": "Menyusun rekomendasi dan laporan, memeriksa laporan sendiri (revisi), "
+                "laporan aman, dan balasan ke pengguna.",
+    },
+}
+AGENT_NAMES = tuple(AGENTS)
+AGENT_LABELS = {name: info["label"] for name, info in AGENTS.items()}
+FUNCTION_AGENT = {fn: name for name, info in AGENTS.items() for fn in info["functions"]}
+# Putaran loop milik agen pengirim (field penghitung di State).
+AGENT_ROUND_FIELD = {"penerima": "repair_attempts", "triase": "simulation_round",
+                     "evaluasi": "simulation_round", "laporan": "review_round"}
+
 # (kunci template) -> kalimat. Placeholder diisi format_value() dari `data`.
 TEMPLATES: dict[str, dict[str, str]] = {
-    # Agen percakapan (supermen_chat). Dipakai saat memutar ulang jejak dari halaman Konsultasi.
+    # Fungsi percakapan (dipanggil Agen Penerima dan Agen Laporan).
     "chat_intake": {
-        "lanjut": "Data cukup: {filled} dari {total} atribut terkumpul. Saya teruskan ke Pendaftaran.",
+        "lanjut": "Data cukup: {filled} dari {total} atribut terkumpul. Saya periksa validitasnya.",
         "kurang": "Pesan pengguna dibaca: {filled} dari {total} atribut terkumpul.",
         "pertanyaan": "Pesan berisi pertanyaan tentang sistem, dijawab di meja informasi.",
         "luar_cakupan": "Pesan di luar cakupan prioritisasi risiko gagal jantung.",
@@ -393,3 +439,33 @@ def format_transcript(messages: list[Mapping[str, Any]]) -> list[str]:
         f"[{m['step']:>2}] {m['sender']} -> {m['receiver']} ({m['kind']}, putaran {m['round']}): {m['text']}"
         for m in messages
     ]
+
+
+def build_agent_message(
+    agent: str, calls: list[tuple[str, Mapping[str, Any], Mapping[str, Any], str]],
+    after: Mapping[str, Any], receiver: str, step: int,
+) -> AgentMessage:
+    """Satu pesan dari `agent` ke `receiver` untuk langkah graph `step`.
+
+    calls: (fungsi lama, State sebelum, State sesudah, penerima fungsi) per fungsi yang
+    dipanggil agen pada langkah ini. Kalimatnya digabung; `parts` menyimpan rinciannya.
+    """
+    parts = []
+    for function, before, state, inner_receiver in calls:
+        part = build_message(function, before, state, inner_receiver, step)
+        parts.append({"function": function, "receiver": inner_receiver, "kind": part["kind"],
+                      "text": part["text"], "data": part["data"]})
+    data: dict[str, Any] = {}
+    for part in parts:
+        data.update(part["data"])
+    field = AGENT_ROUND_FIELD.get(agent)
+    return {
+        "step": int(step),
+        "round": int(after.get(field) or 0) if field else 0,
+        "sender": agent,
+        "receiver": receiver,
+        "kind": parts[-1]["kind"] if parts else "info",
+        "text": " ".join(part["text"] for part in parts),
+        "data": data,
+        "parts": parts,
+    }

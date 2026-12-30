@@ -64,15 +64,17 @@ def test_pesan_antaragen_di_chat_urut_sama_dengan_agent_messages(monkeypatch):
     rows = entry["agent_log"]
     texts = [r["text"] for r in rows]
     expected = sub_graph_messages(dict(UJI_282))
-    # Pesan sub-graph supermen tampil berurutan persis sama dengan agent_messages (setelah pesan lobi).
-    first = texts.index(expected[0])
-    assert texts[first:first + len(expected)] == expected
+    # Pesan agen tampil berurutan sama dengan agent_messages graph 6 agen (input dict). Pesan
+    # Agen Penerima diawali bagian chat_intake; pesan Agen Laporan diakhiri bagian chat_response.
+    assert len(texts) == len(expected)
+    assert texts[1:-1] == expected[1:-1]
+    assert texts[0].endswith(expected[0]) and texts[-1].startswith(expected[-1])
     assert [r["step"] for r in rows] == sorted(r["step"] for r in rows)
     assert all(r["at"] is not None for r in rows)
     assert [r["at"] for r in rows] == sorted(r["at"] for r in rows)        # muncul satu per satu
     # Dekat ambang: label putaran 1 dan 2 dari loop simulasi.
     assert {r["round"] for r in rows} >= {1, 2}
-    sim = [r for r in rows if "simulation" in r["nodes"]]
+    sim = [r for r in rows if r["nodes"] == "evaluasi → triase"]
     assert sim and {r["round"] for r in sim} >= {1, 2}
     assert {r["kind"] for r in rows} <= {"request", "feedback", "decision", "info"}
     # Balasan terbaru: terbuka, live, terikat turn_key denah.
@@ -91,7 +93,8 @@ def test_balasan_lama_terlipat_yang_terbaru_terbuka(monkeypatch):
     chat(at, "Pasien laki-laki 65 tahun, anemia, fraksi ejeksi 20%, kreatinin 1,9, natrium 130, hipertensi, "
              "tidak diabetes, tidak merokok.")
     first = at.session_state["history"][-1]
-    assert first["path"] == ["chat_intake", "ask_missing"] and first["agent_log"]
+    assert first["path"] == ["penerima"] and first["functions"] == ["chat_intake", "ask_missing"]
+    assert first["agent_log"]
     start = len(calls)
     chat(at, "CPK 582, trombosit 265 ribu.")
     second = at.session_state["history"][-1]
@@ -103,11 +106,13 @@ def test_balasan_lama_terlipat_yang_terbaru_terbuka(monkeypatch):
     assert not old["open"] and not old["live"] and old["rows"]
     assert new["open"] and new["live"] and new["rows"]
     assert len(calls) > start
-    # Gelembung pengguna -> log agen -> balasan: log terbaru memuat pesan sub-graph supermen.
+    # Gelembung pengguna -> log agen -> balasan: log terbaru memuat pesan 6 agen untuk pasien ini
+    # (Agen Penerima menyebut bagian chat dulu, Agen Laporan diakhiri balasan chat_response).
     texts = [r["text"] for r in new["rows"]]
     expected = sub_graph_messages(dict(P001_RAW))
-    i = texts.index(expected[0])
-    assert texts[i:i + len(expected)] == expected
+    assert len(texts) == len(expected)                   # log per giliran: hanya giliran ini
+    assert texts[1:-1] == expected[1:-1]
+    assert texts[0].endswith(expected[0]) and texts[-1].startswith(expected[-1])
 
 
 def test_pasien_contoh_tampil_di_chat_dengan_judul(monkeypatch):

@@ -7,6 +7,7 @@ Playwright di luar repo (lihat laporan). Di sini diperiksa data yang dikirim ke 
 import html
 import itertools
 import json
+import math
 import re
 import tomllib
 from pathlib import Path
@@ -15,7 +16,8 @@ import pytest
 from streamlit.testing.v1 import AppTest
 
 import world_trace
-from tests.stubs import build_stub_graph, stub_raw_input
+from agents.graph import build_agent_graph
+from tests.stubs import LOOP_STUB_NODES, STUB_NODES, stub_raw_input
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = "app_pages/konsultasi.py"
@@ -78,9 +80,9 @@ def test_pasien_dekat_ambang_kembali_ke_triage_dengan_putaran(payloads):
     back = [e for e in payload["events"] if e["back_edge"]]
     # Node asli: suara pohon terbelah -> dua putaran simulasi (batas MAX_SIM), HIGH tetap.
     assert [(e["from"], e["node"], e["round"]) for e in back] == [
-        ("simulation", "triage", 1), ("simulation", "triage", 2)]
-    assert [e["visit"] for e in payload["events"] if e["node"] == "triage"] == [1, 2, 3]
-    assert back[0]["loop"] == "simulasi"
+        ("evaluasi", "triase", 1), ("evaluasi", "triase", 2)]
+    assert [e["visit"] for e in payload["events"] if e["node"] == "triase"] == [1, 2, 3]
+    assert back[0]["loop"] == "uji ulang simulasi"
     assert payload["patient"]["category"] == "HIGH" and payload["patient"]["confidence"] == "RENDAH"
 
 
@@ -88,21 +90,22 @@ def test_p001_imputasi_memicu_loop_keyakinan(payloads):
     payload = by_id(payloads, "P001-IMPUTASI")
     assert round(payload["patient"]["probability"], 4) == 0.3577
     assert payload["patient"]["category"] == "UNCERTAIN"
-    assert "simulation" in payload["path"]
+    assert payload["path"].count("evaluasi") == 2          # 1 putaran uji ulang simulasi
 
 
 def test_data_perlu_repair_kembali_ke_pendaftaran(payloads):
     payload = by_id(payloads, "P003-REPAIR")
-    assert payload["path"][:3] == ["intake", "repair", "intake"]
+    assert payload["path"][:3] == ["penerima", "penerima", "data"]
     repair = payload["events"][1]
-    assert repair["back_edge"] is False and payload["events"][2]["back_edge"] is True
+    assert payload["events"][0]["back_edge"] is False and repair["back_edge"] is True
+    assert repair["loop"] == "perbaikan data" and repair["round"] == 1
     assert "0.2 -> 20.0" in repair["message"]["text"]
     assert payload["patient"]["category"] == "HIGH"
 
 
 def test_data_tidak_valid_berakhir_review(payloads):
     payload = by_id(payloads, "P002-INVALID")
-    assert payload["path"] == ["intake", "recommendation", "report", "reviewer"]
+    assert payload["path"] == ["penerima", "laporan"]
     assert payload["patient"]["category"] == "REVIEW"
     assert payload["patient"]["probability"] is None
 
@@ -110,7 +113,7 @@ def test_data_tidak_valid_berakhir_review(payloads):
 def test_kategori_event_dari_state_setelah_langkah(payloads):
     payload = by_id(payloads, "P001")
     categories = [e["category"] for e in payload["events"]]
-    assert categories[:3] == [None, None, None]          # belum ada kategori sebelum triage
+    assert categories[:3] == [None, None, None]          # belum ada kategori sebelum Agen Triase
     assert categories[3:] == ["HIGH"] * (len(categories) - 3)
 
 
@@ -120,15 +123,16 @@ def test_ruangan_mencakup_semua_node_graph_loop(single_graph):
     assert graph_nodes <= nodes
     edges = world_trace.graph_edges(single_graph)
     assert {(e["from"], e["to"]) for e in edges if e["back"]} == world_trace.BACK_EDGES
-    assert {"from": "entry", "to": "intake", "back": False, "conditional": False} in edges
+    assert {"from": "entry", "to": "penerima", "back": False, "conditional": False} in edges
+    assert len(world_trace.rooms()) == 7                 # lobi + 6 ruang agen
 
 
 def test_timeline_stub_sama_dengan_jejak_graph():
-    graph = build_stub_graph(loops=True)
+    graph = build_agent_graph({**STUB_NODES, **LOOP_STUB_NODES})
     trace = world_trace.trace_patient(graph, {"patient_id": "stub_near", "raw_input": stub_raw_input()})
     events = world_trace.build_events(trace)
     assert [e["node"] for e in events] == trace["path"]
-    assert [e["round"] for e in events if e["node"] == "simulation"] == [1, 2]
+    assert [e["round"] for e in events if e["node"] == "triase"] == [0, 1, 2]
 
 
 # ---------- populasi (skenario 10) ----------
@@ -159,9 +163,9 @@ def test_kategori_populasi_sesuai_ambang_triage(population):
         p = patient["probability"]
         expected = "LOW" if p < 0.30 else "HIGH" if p > 0.60 else "UNCERTAIN"
         assert patient["category"] == expected                       # loop tidak mengubah kategori
-        assert patient["path"][:5] == ["intake", "cleaning", "classification", "triage", "evaluator"]
-        assert patient["path"][-3:] == ["recommendation", "report", "reviewer"]
-        assert patient["path"].count("simulation") == patient["simulation_rounds"] <= 2
+        assert patient["path"][:5] == ["penerima", "data", "prediksi", "triase", "evaluasi"]
+        assert patient["path"][-1] == "laporan"
+        assert patient["path"].count("evaluasi") - 1 == patient["simulation_rounds"] <= 2
 
 
 # ---------- rumah sakit hidup ----------
@@ -318,11 +322,10 @@ def test_rute_siku_lewat_pintu_dan_koridor_tidak_menembus_ruangan():
                     assert any(on_segment((door["x"], door["y"]), seg) for seg in zip(points, points[1:]))
 
 
-def test_pengguna_berdiri_di_meja_informasi_lobi():
+def test_pengguna_berdiri_di_lobi():
     assert world_trace.room_of("pengguna") == "entry"
-    assert world_trace.room_of("chat_intake") == world_trace.room_of("chat_response") == "entry"
-    assert world_trace.room_of("general_answer") == world_trace.room_of("out_of_scope") == "entry"
-    assert world_trace.room_of("ask_missing") == "intake"                # resepsionis poli jantung
+    for agent in ("penerima", "data", "prediksi", "triase", "evaluasi", "laporan"):
+        assert world_trace.room_of(agent) == agent                       # satu ruangan per agen
     lobby = world_trace.places()["entry"]
     assert lobby["user"] != lobby["staff"]                                # di depan meja, bukan di kursi petugas
 
@@ -370,13 +373,42 @@ def test_loop_tampil_sebagai_koridor_putaran_setelah_dilalui(payloads):
     payload = by_id(payloads, "UJI-282")
     loops = payload["loops"]
     assert [(l["from"], l["to"], l["round"]) for l in loops] == [
-        ("simulation", "triage", 1), ("simulation", "triage", 2)]
-    sims = [e for e in payload["events"] if e["node"] == "simulation"]
+        ("evaluasi", "triase", 1), ("evaluasi", "triase", 2)]
+    events = payload["events"]
+    sims = [events[i - 1] for i, e in enumerate(events) if e["back_edge"]]
     assert [l["t_show"] for l in loops] == [e["t"]["send"] for e in sims]  # baru tampil saat dilalui
-    assert loops[0]["points"] == world_trace.route("simulation", "triage")
-    rounds = [e["message"]["round"] for e in payload["events"] if e["node"] == "triage"]
+    assert loops[0]["points"] == world_trace.route("evaluasi", "triase")
+    rounds = [e["message"]["round"] for e in payload["events"] if e["node"] == "triase"]
     assert rounds == [0, 1, 2]                                         # label "putaran n" di panel
     assert by_id(payloads, "P001")["loops"] == []
+
+
+def test_loop_ke_agen_yang_sama_punya_rute_putar_terlihat(payloads):
+    """Perbaikan data (penerima->penerima) dan revisi laporan (laporan->laporan): route(a, a)
+    hanya satu titik, sehingga komponen gagal membaca segmen (x1 undefined). Loop harus berupa
+    jalur putar lewat pintu dan koridor sendiri."""
+    places, rooms = world_trace.places(), world_trace.rooms()
+    for agent in ("penerima", "laporan"):
+        points = world_trace.loop_route(agent)
+        spot = (places[agent]["spot"]["x"], places[agent]["spot"]["y"])
+        assert points[0] == points[-1] == spot
+        segments = list(zip(points, points[1:]))
+        assert len(segments) >= 4 and all(math.dist(*s) > 0 for s in segments)
+        door = places[agent]["door"]
+        assert any(on_segment((door["x"], door["y"]), s) for s in segments)   # keluar lewat pintu
+        for (x1, y1), (x2, y2) in segments:
+            assert x1 == x2 or y1 == y2
+        for segment in segments:
+            for room in rooms:
+                if room["node"] != agent:
+                    assert not crosses(segment, room), (agent, room["node"])
+    self_loops = [l for p in payloads.values() for l in p["loops"] if l["from"] == l["to"]]
+    assert self_loops, "contoh EF 0,2 harus memicu loop perbaikan data"
+    for loop in self_loops:
+        assert loop["points"] == world_trace.loop_route(loop["to"])
+    for payload in payloads.values():                                   # setiap loop punya segmen
+        for loop in payload["loops"]:
+            assert len(loop["points"]) >= 2 and world_trace.route_length(loop["points"]) > 0
 
 
 # ---------- populasi: antrean rapi ----------
@@ -385,7 +417,7 @@ def test_jadwal_populasi_antre_satu_per_ruangan(population):
     patients, _ = population
     payload = world_trace.population_payload(world_trace.build_population_graph(), patients)
     plans = payload["patients"]
-    for node in ("intake", "cleaning", "classification", "triage", "recommendation", "report"):
+    for node in ("penerima", "data", "prediksi", "triase", "evaluasi", "laporan"):
         slots = sorted((leg["start"], leg["end"]) for p in plans for leg in p["legs"] if leg["node"] == node)
         for (s1, e1), (s2, e2) in zip(slots, slots[1:]):
             assert s2 >= e1 - 1e-9, node                               # satu pasien dilayani sekaligus
@@ -393,11 +425,11 @@ def test_jadwal_populasi_antre_satu_per_ruangan(population):
     assert departs == sorted(departs)                                   # keluar lobi bergiliran
     assert sorted(p["exit_rank"] for p in plans) == list(range(len(plans)))
     for plan in plans:
-        triage = next(leg for leg in plan["legs"] if leg["node"] == "triage")
-        assert plan["colored_at"] == triage["end"]                     # baju abu-abu sampai triage
+        triage = next(leg for leg in plan["legs"] if leg["node"] == "triase")
+        assert plan["colored_at"] == triage["end"]                     # baju abu-abu sampai Agen Triase
         for leg in plan["legs"]:
             assert leg["depart"] <= leg["arrive"] <= leg["start"] < leg["end"]
-    assert set(payload["routes"]) >= {"entry>intake", "reviewer>exit"}   # reviewer node terakhir
+    assert set(payload["routes"]) >= {"entry>penerima", "laporan>exit"}   # Agen Laporan terakhir
 
 
 # ---------- putar ulang dari Konsultasi ----------
@@ -410,9 +442,11 @@ def chat_history():
     first = {k: v for k, v in raw.items() if k not in ("creatinine_phosphokinase", "platelets")}
     return [
         {"id": "u1", "role": "user", "content": "data pasien"},
-        {"id": "a1", "role": "assistant", "path": ["chat_intake", "ask_missing"], "collected": first},
+        {"id": "a1", "role": "assistant", "path": ["penerima"], "collected": first,
+         "functions": ["chat_intake", "ask_missing"]},
         {"id": "u2", "role": "user", "content": "CPK 582, trombosit 265 ribu."},
-        {"id": "a2", "role": "assistant", "path": ["chat_intake", "run_supermen", "chat_response"],
+        {"id": "a2", "role": "assistant", "path": ["penerima", "data", "prediksi", "triase", "evaluasi",
+                                                    "laporan"],
          "collected": raw,
          "result": {"patient_id": "CHAT-001", "risk_category": "HIGH", "probability_rf": 0.857161034,
                     "supermen_path": ["intake", "cleaning", "classification", "triage", "evaluator",
@@ -427,7 +461,7 @@ def test_payload_tombol_konsultasi_membawa_jejak_pesan():
     assert request["patient_id"] == "CHAT-001" and request["entry_id"] == "a2"
     assert request["raw_input"] == P001["raw_input"]
     assert [t["path"] for t in request["turns"]] == [
-        ["chat_intake", "ask_missing"], ["chat_intake", "run_supermen", "chat_response"]]
+        ["penerima"], ["penerima", "data", "prediksi", "triase", "evaluasi", "laporan"]]
     json.dumps(request)                                                 # aman disimpan/di-cache
     with pytest.raises(ValueError):
         world_trace.chat_replay_request(chat_history(), 1)              # balasan tanpa hasil
@@ -437,20 +471,16 @@ def test_putar_ulang_konsultasi_memakai_graph_asli_dan_agen_chat():
     request = world_trace.chat_replay_request(chat_history(), 3)
     payload = world_trace.replay_payload(world_trace.build_chat_supermen_graph(), request)
     assert payload["autoplay"] is True and payload["replay"]["matches"] is True
-    assert payload["path"] == ["chat_intake", "ask_missing", "chat_intake", "intake", "cleaning",
-                               "classification", "triage", "evaluator", "recommendation", "report",
-                               "reviewer", "chat_response"]
+    assert payload["path"] == ["penerima", "penerima", "data", "prediksi", "triase", "evaluasi", "laporan"]
     pairs = [(e["message"]["sender"], e["message"]["receiver"]) for e in payload["events"]]
-    assert pairs[:4] == [("chat_intake", "ask_missing"), ("ask_missing", "pengguna"),
-                         ("chat_intake", "intake"), ("intake", "cleaning")]
-    assert pairs[-3:] == [("report", "reviewer"), ("reviewer", "chat_response"),
-                          ("chat_response", "pengguna")]
-    assert payload["events"][1]["message"]["text"] == "Mohon lengkapi CPK dan trombosit."
+    assert pairs[:3] == [("penerima", "pengguna"), ("penerima", "data"), ("data", "prediksi")]
+    assert pairs[-1] == ("laporan", "pengguna")
+    assert payload["events"][0]["message"]["text"].endswith("Mohon lengkapi CPK dan trombosit.")
+    assert payload["events"][0]["moves"] is True and payload["events"][0]["room"] == "penerima"
+    assert payload["events"][1]["back_edge"] is False                   # giliran baru, bukan loop
     assert payload["patient"]["category"] == "HIGH"
     assert round(payload["patient"]["probability"], 4) == 0.8572
-    assert "85.72%" in payload["events"][-1]["message"]["text"]
-    assert all(e["room"] == "entry" for e in payload["events"] if e["node"].startswith("chat"))
-    assert [e["room"] for e in payload["events"] if e["node"] == "ask_missing"] == ["intake"]
+    assert "85.72%" in payload["events"][3]["message"]["text"]
 
 
 # ---------- tanpa terjemahan otomatis browser ----------
@@ -486,21 +516,13 @@ def assistant(entry_id, path, collected=None, **extra):
 
 def test_tema_rumah_sakit_jantung_nama_ruangan():
     labels = {room["node"]: room["label"] for room in world_trace.rooms()}
-    assert labels["intake"] == "Pendaftaran Poli Jantung"
-    assert labels["repair"] == "Perbaikan Data Rekam Medis"
-    assert labels["cleaning"] == "Laboratorium Darah"
-    assert labels["classification"] == "Ruang AI Prediksi Risiko Gagal Jantung"
-    assert labels["triage"] == "Triase Kardiologi"
-    assert labels["evaluator"] == "Ruang Evaluasi Keyakinan"
-    assert labels["simulation"] == "Ruang Simulasi Risiko"
-    assert labels["recommendation"] == "Ruang Rekomendasi Kardiolog"
-    assert labels["report"] == "Administrasi Laporan"
-    assert labels["reviewer"] == "Peninjau Laporan"
-    assert "Meja Informasi" in labels["entry"]
-    subtitles = {room["node"]: room["subtitle"] for room in world_trace.rooms()}
-    assert subtitles["cleaning"] == "kreatinin, natrium, CPK, trombosit"
+    assert labels == {"entry": "Lobi Poli Jantung", "penerima": "Agen Penerima", "data": "Agen Data",
+                      "prediksi": "Agen Prediksi", "triase": "Agen Triase", "evaluasi": "Agen Evaluasi",
+                      "laporan": "Agen Laporan"}
+    lines = {room["node"]: room["lines"][1] for room in world_trace.rooms()}
+    assert lines["triase"] == "Triase Kardiologi" and lines["data"] == "Laboratorium Data"
     staff = {room["node"]: room["staff_title"] for room in world_trace.rooms()}
-    assert staff["recommendation"] == "Kardiolog" and staff["triage"] == "Perawat triase"
+    assert all("dokter" not in title.lower() for title in staff.values())  # bot bukan dokter
     js = (COMPONENT_DIR / "world.js").read_text(encoding="utf-8")
     for decoration in ("function ekg(", "function echoCart(", "hw-heart", "tabung darah"):
         assert decoration in js
@@ -528,14 +550,14 @@ def test_ask_missing_pasien_menunggu_di_pendaftaran():
     history = chat_history()[:2]
     payload = world_trace.session_payload(chat_graph_world(), history, "CHAT-001")
     nodes = [e["node"] for e in payload["events"]]
-    assert nodes == ["chat_intake", "ask_missing"]
-    ask = payload["events"][1]
-    assert ask["room"] == "intake" and ask["moves"] is True
-    assert ask["walk"]["to"] == "intake"                                  # pasien berjalan ke pendaftaran
+    assert nodes == ["penerima"]
+    ask = payload["events"][0]
+    assert ask["room"] == "penerima" and ask["moves"] is True
+    assert ask["walk"]["to"] == "penerima"                                # pasien berjalan ke Agen Penerima
     assert ask["message"]["receiver"] == "pengguna"
-    assert ask["message"]["text"] == "Mohon lengkapi CPK dan trombosit."
+    assert ask["message"]["text"].endswith("Mohon lengkapi CPK dan trombosit.")
     assert payload["patient"]["id"] == "CHAT-001"
-    assert payload["final_walk"] is None and payload["patient_room"] == "intake"   # menunggu, belum keluar
+    assert payload["final_walk"] is None and payload["patient_room"] == "penerima"   # menunggu
     assert payload["autoplay"] is True and payload["start_at"] == payload["events"][0]["t"]["start"]
 
 
@@ -545,15 +567,13 @@ def test_pasien_yang_sama_melanjutkan_setelah_data_lengkap():
     payload = world_trace.session_payload(world, chat_history(), "CHAT-001")
     assert payload["patient"]["id"] == first["patient"]["id"] == "CHAT-001"
     # giliran pertama tetap ada; pemutaran mulai dari giliran kedua
-    assert payload["events"][:2] == first["events"][:2]
-    assert payload["start_at"] == payload["events"][2]["t"]["start"] > 0
+    assert payload["events"][:1] == first["events"][:1]
+    assert payload["start_at"] == payload["events"][1]["t"]["start"] > 0
     assert payload["patient"]["appear"] == first["patient"]["appear"]
-    # pasien berangkat dari pendaftaran (tempat ia menunggu), bukan masuk lagi dari lobi
-    intake = next(e for e in payload["events"] if e["node"] == "intake")
-    assert intake["walk"]["from"] == "intake"
-    assert [e["node"] for e in payload["events"][2:]] == [
-        "chat_intake", "intake", "cleaning", "classification", "triage", "evaluator", "recommendation",
-        "report", "reviewer", "chat_response"]
+    # pasien berangkat dari Agen Penerima (tempat ia menunggu), bukan masuk lagi dari lobi
+    assert payload["events"][1]["walk"]["from"] == "penerima" and not payload["events"][1]["back_edge"]
+    assert [e["node"] for e in payload["events"][1:]] == [
+        "penerima", "data", "prediksi", "triase", "evaluasi", "laporan"]
     assert payload["final_walk"]["to"] == "exit"
     assert payload["patient"]["category"] == "HIGH" and round(payload["patient"]["probability"], 4) == 0.8572
     assert payload["turn_key"] == "a2" != first["turn_key"]
@@ -563,23 +583,23 @@ def test_pasien_yang_sama_melanjutkan_setelah_data_lengkap():
     ("general_answer", "info", "Pertanyaan tentang sistem dijawab singkat."),
     ("out_of_scope", "decision", "Maaf, di luar cakupan."),
 ])
-def test_pertanyaan_dijawab_di_meja_informasi_tanpa_pasien(node, kind, text):
-    history = [assistant("q1", ["chat_intake", node])]
+def test_pertanyaan_dijawab_agen_penerima_tanpa_pasien(node, kind, text):
+    history = [assistant("q1", ["penerima"], functions=["chat_intake", node])]
     payload = world_trace.session_payload(chat_graph_world(), history, "CHAT-001")
     events = payload["events"]
-    assert [e["node"] for e in events] == ["chat_intake", node]
-    assert all(e["room"] == "entry" and e["moves"] is False for e in events)
-    answer = events[1]["message"]
+    assert [e["node"] for e in events] == ["penerima"]
+    assert all(e["room"] == "penerima" and e["moves"] is False for e in events)
+    answer = events[0]["message"]
     assert answer["receiver"] == "pengguna" and answer["kind"] == kind
-    assert answer["text"].startswith(text)
+    assert text in answer["text"]
     assert payload["patient"] is None and payload["final_walk"] is None   # tidak ada pasien berjalan
 
 
 def test_hasil_menutup_sesi_dan_pertanyaan_berikutnya_mulai_baru():
     history = chat_history() + [{"id": "u3", "role": "user", "content": "Siapa presiden?"},
-                                assistant("a3", ["chat_intake", "out_of_scope"])]
+                                assistant("a3", ["penerima"], functions=["chat_intake", "out_of_scope"])]
     payload = world_trace.session_payload(chat_graph_world(), history, "CHAT-002")
-    assert [e["node"] for e in payload["events"]] == ["chat_intake", "out_of_scope"]
+    assert [e["node"] for e in payload["events"]] == ["penerima"]
     assert payload["patient"] is None and payload["turn_key"] == "a3"
 
 
@@ -628,13 +648,14 @@ def test_konsultasi_denah_mengikuti_setiap_balasan_dan_pasien_baru(monkeypatch):
     at.chat_input[0].set_value("Siapa presiden Indonesia").run()
     payload = konsul_payload(at)
     focus = payload
-    assert [e["node"] for e in focus["events"]] == ["chat_intake", "out_of_scope"]
+    assert [e["node"] for e in focus["events"]] == ["penerima"]
+    assert "di luar cakupan" in focus["events"][0]["message"]["text"]
     assert focus["patient"] is None
 
     at.chat_input[0].set_value("Pasien laki-laki 65 tahun ...").run()
     focus = konsul_payload(at)
-    assert [e["node"] for e in focus["events"]][-2:] == ["chat_intake", "ask_missing"]
-    assert focus["patient"]["id"] == "CHAT-001" and focus["patient_room"] == "intake"
+    assert [e["node"] for e in focus["events"]][-1:] == ["penerima"]
+    assert focus["patient"]["id"] == "CHAT-001" and focus["patient_room"] == "penerima"
     first_key = focus["turn_key"]
 
     at.chat_input[0].set_value("CPK 582, trombosit 265 ribu.").run()
@@ -643,7 +664,7 @@ def test_konsultasi_denah_mengikuti_setiap_balasan_dan_pasien_baru(monkeypatch):
     focus = payload
     assert payload["mode"] == "single"
     assert focus["patient"]["id"] == "CHAT-001" and payload["turn_key"] != first_key
-    assert focus["path"][-1] == "chat_response" and focus["final_walk"]["to"] == "exit"
+    assert focus["path"][-1] == "laporan" and focus["final_walk"]["to"] == "exit"
     assert focus["patient"]["category"] == "HIGH"
     assert "85.72%" in focus["events"][-1]["message"]["text"]
 
@@ -670,7 +691,7 @@ def test_pasien_contoh_diputar_di_panel_kanan(monkeypatch):
     assert round(payload["patient"]["probability"], 4) == 0.8572
     assert payload["source"] == "Pasien contoh: P001" and payload["stub_nodes"] == []
     assert not any("STUB" in c.value for c in at.caption)                # semua node asli
-    assert any("graph loop asli" in c.value for c in at.caption)
+    assert any("graph 6 agen" in c.value for c in at.caption)
 
     near = next(label for label in labels if "ambang" in label)
     at.button(key=f"example_{near}").click().run()
@@ -732,7 +753,7 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
     assert payload["mode"] == "single"                                        # tanpa populasi
     assert payload["source"] == "Putar ulang: CHAT-001" and payload["turn_key"] == "ulang-1"
     assert payload["autoplay"] is True and payload["start_at"] == 0.0 and payload["replay"]["matches"]
-    assert payload["path"][:2] == ["chat_intake", "ask_missing"] and payload["path"][-1] == "chat_response"
+    assert payload["path"][:2] == ["penerima", "penerima"] and payload["path"][-1] == "laporan"
     assert payload["patient"]["category"] == "HIGH" and round(payload["patient"]["probability"], 4) == 0.8572
     [b for b in at.button if b.label == "Putar simulasi pesan ini"][0].click().run()
     assert konsul_payload(at)["turn_key"] == "ulang-2"                        # tekan lagi = mulai ulang
@@ -740,7 +761,7 @@ def test_tombol_putar_ulang_memutar_di_halaman_yang_sama(monkeypatch):
     at.chat_input[0].set_value("Apa arti kategori HIGH?").run()               # balasan baru: ikuti chat
     payload = konsul_payload(at)
     assert payload["mode"] == "single" and payload["source"] == "Konsultasi (sesi ini)"
-    assert [e["node"] for e in payload["events"]] == ["chat_intake", "general_answer"]
+    assert [e["node"] for e in payload["events"]] == ["penerima"]
 
 
 def test_komponen_rumah_sakit_hidup_mengingat_jam_dan_memakai_satu_raf():

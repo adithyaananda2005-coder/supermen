@@ -1,11 +1,11 @@
-"""Halaman Alur Sistem: visualisasi orkestrasi multi-agen Supermen (fase 7, versi loop).
+"""Halaman Alur Sistem: visualisasi orkestrasi 6 agen Supermen (fase 8, 3 loop).
 
 Struktur diagram dibaca dari graph asli (get_graph().nodes / edges) lewat
-flow_diagram.build_dot: graph supermen_chat dan graph supermen versi loop yang sama
-dengan yang dipakai chat, main.py, dan LangSmith Studio. Mode langkah demi langkah
-menjalankan graph supermen asli untuk empat skenario; setiap langkah, nilai yang
-ditulis, dan pesan antaragen (agent_messages) berasal dari jejak eksekusi itu,
-bukan ditulis tangan. Jumlah node, batas loop, dan ukuran dataset dibaca dari kode/data.
+flow_diagram.build_dot: graph 6 agen (agents/graph.py) yang sama dengan yang dipakai
+chat, main.py, dan LangSmith Studio. Mode langkah demi langkah menjalankan graph itu
+untuk empat skenario; setiap langkah, fungsi lama yang dipanggil, nilai yang ditulis,
+dan pesan antaragen (agent_messages) berasal dari jejak eksekusi itu, bukan ditulis
+tangan. Jumlah agen, batas loop, dan ukuran dataset dibaca dari kode/data.
 """
 import html
 import json
@@ -17,7 +17,8 @@ import chat_graph
 import flow_diagram
 import webui
 import world_trace
-from flow_diagram import NODE_INFO, ROLES, graph_structure
+from agent_messages import AGENTS
+from flow_diagram import NODE_INFO, OWNERS, ROLES, graph_structure
 from nodes import cleaning
 from schema import MAX_REPAIR_ROUNDS, MAX_REVIEW_ROUNDS, MAX_SIM_ROUNDS, RECURSION_LIMIT
 
@@ -58,14 +59,12 @@ def short_value(name: str, value) -> str:
     return text if len(text) <= 110 else text[:107] + "..."
 
 
-@st.cache_data(show_spinner="Menjalankan graph supermen asli untuk skenario ini...")
+@st.cache_data(show_spinner="Menjalankan graph 6 agen asli untuk skenario ini...")
 def scenario_trace(label: str) -> dict | None:
-    """Jejak graph supermen versi loop untuk satu skenario; None jika model belum dilatih."""
+    """Jejak graph 6 agen untuk satu skenario; None jika model belum dilatih."""
     if not cleaning.MODEL_PATH.exists():
         return None
-    from graph import graph as supermen_loop
-
-    trace = world_trace.trace_patient(supermen_loop, scenario_input(label))
+    trace = world_trace.trace_patient(webui.structure_graph(), scenario_input(label))
     steps, previous, seen = [], dict(trace["initial"]), 0
     for step in trace["steps"]:
         state = step["state"]
@@ -82,10 +81,12 @@ def scenario_trace(label: str) -> dict | None:
             "node": step["node"],
             "messages": [{"sender": m["sender"], "receiver": m["receiver"], "kind": m["kind"],
                           "text": m["text"], "round": int(m.get("round") or 0)} for m in new],
+            "functions": [part["function"] for m in new for part in m.get("parts") or []],
             "changed": changed,
         })
         previous = dict(state)
     final = trace["final"]
+    functions = list(final.get("supermen_path") or [])
     probability = final.get("probability_rf")
     return {
         "steps": steps,
@@ -93,8 +94,9 @@ def scenario_trace(label: str) -> dict | None:
         "category": final.get("risk_category"),
         "probability": None if probability is None else chat_graph.format_probability(probability),
         "confidence": final.get("confidence"),
-        "rounds": trace["path"].count("simulation"),
-        "repairs": trace["path"].count("repair"),
+        "rounds": functions.count("simulation"),
+        "repairs": functions.count("repair"),
+        "revisions": int(final.get("review_round") or 0),
     }
 
 
@@ -117,35 +119,39 @@ def reset_step() -> None:
     st.session_state[STEP_KEY] = 0
 
 
-def render_full(chat_g, sup_g) -> None:
-    chat_nodes, _ = graph_structure(chat_g)
-    sup_nodes, _ = graph_structure(sup_g)
+def render_full(graph) -> None:
+    nodes, _ = graph_structure(graph)
+    n_agents = len(nodes) - 2
     left, right = st.columns([7, 3], gap="large")
     with left:
         webui.flow_chart(
-            alt=f"Diagram dua lapis: graph supermen_chat ({len(chat_nodes) - 2} node) dengan graph supermen "
-                f"versi loop ({len(sup_nodes) - 2} node, 3 loop umpan balik) di dalam run_supermen"
+            alt=f"Diagram graph {n_agents} agen dengan 3 loop: perbaikan data (penerima ke penerima), "
+                "uji ulang simulasi (evaluasi ke triase), revisi laporan (laporan ke laporan)"
         )
     with right:
-        st.markdown("**Peran agen**")
+        st.markdown("**Agen**")
         st.markdown(flow_diagram.legend_html(), unsafe_allow_html=True)
         st.markdown(
             "**Cara membaca**\n\n"
-            "- Lapis luar adalah graph `supermen_chat`: menerima pesan lalu memilih rute "
-            "(tentang sistem, di luar cakupan, data kurang, data cukup).\n"
-            f"- Kotak `run_supermen` adalah graph `supermen` versi loop ({len(sup_nodes) - 2} node).\n"
-            "- Garis oranye putus-putus adalah loop umpan balik: "
-            f"**perbaikan data** (repair → intake, maks {MAX_REPAIR_ROUNDS}x), "
-            f"**uji ulang** (simulation → triage, maks {MAX_SIM_ROUNDS}x), dan "
-            f"**revisi laporan** (reviewer → report, maks {MAX_REVIEW_ROUNDS}x).\n"
+            f"- Satu graph LangGraph dengan **{n_agents} agen**. Setiap agen memanggil fungsi lama "
+            "(baris kecil di kotak agen) tanpa mengubahnya.\n"
+            "- Pesan yang bukan data pasien dijawab Agen Penerima lalu selesai.\n"
+            "- Garis oranye putus-putus adalah 3 loop umpan balik: "
+            f"**perbaikan data** (Penerima → Penerima, maks {MAX_REPAIR_ROUNDS}x), "
+            f"**uji ulang simulasi** (Evaluasi → Triase, maks {MAX_SIM_ROUNDS}x), dan "
+            f"**revisi laporan** (Laporan → Laporan, maks {MAX_REVIEW_ROUNDS}x, lalu laporan aman).\n"
             "- Garis abu-abu putus-putus adalah edge bersyarat lainnya."
         )
         st.caption(
-            "Node dan edge dibaca dari get_graph() graph asli di chat_graph.py dan graph.py "
+            "Agen dan edge dibaca dari get_graph() graph asli di agents/graph.py "
             "(graph yang sama dengan chat, main.py, dan LangSmith Studio)."
         )
-    st.subheader("Tugas tiap node")
-    st.table(pd.DataFrame(flow_diagram.node_rows(chat_g, sup_g)), hide_index=True)
+    st.subheader("Tugas tiap agen")
+    st.table(pd.DataFrame(flow_diagram.node_rows(graph)), hide_index=True)
+    st.subheader("Agen baru → fungsi lama")
+    st.caption("Fungsi node lama tetap di file pemiliknya (nodes/, chat_graph.py) dan dipanggil agen "
+               "tanpa diubah, dalam urutan yang sama dengan graph 11 node lama.")
+    st.table(pd.DataFrame(flow_diagram.function_rows()), hide_index=True)
 
 
 def message_html(m: dict) -> str:
@@ -174,8 +180,9 @@ def render_steps() -> None:
     step = steps[index]
     result = trace["category"] + (f" {trace['probability']}" if trace["probability"] else "")
     st.caption(
-        f"Dihitung dari graph asli: {total} langkah · hasil {result} · keyakinan {trace['confidence'] or '-'} · "
-        f"putaran simulasi {trace['rounds']} · repair {trace['repairs']}"
+        f"Dihitung dari graph asli: {total} langkah agen · hasil {result} · keyakinan "
+        f"{trace['confidence'] or '-'} · putaran simulasi {trace['rounds']} · perbaikan data "
+        f"{trace['repairs']} · revisi laporan {trace['revisions']}"
     )
 
     with st.container(horizontal=True, vertical_alignment="center"):
@@ -187,60 +194,60 @@ def render_steps() -> None:
                   on_click=change_step, args=(1, total), disabled=index == total - 1)
     st.progress((index + 1) / total)
 
-    info = NODE_INFO[step["node"]]
-    role = ROLES[info["role"]]
+    role = ROLES[step["node"]]
     left, right = st.columns([3, 2], gap="large")
     with left:
         visited = [s["node"] for s in steps[: index + 1]]
         webui.flow_chart(
-            highlight=["chat_intake", "run_supermen", *visited],
+            highlight=visited,
             active=step["node"],
-            alt=f"Langkah {index + 1}: node {step['node']} disorot",
+            alt=f"Langkah {index + 1}: {role.name} disorot",
         )
     with right, st.container(border=True, key="step_card"):
         rounds = sorted({m["round"] for m in step["messages"] if m["round"]})
-        stage = "Graph supermen" + (f" · putaran {', '.join(map(str, rounds))}" if rounds else "")
+        stage = f"Langkah {index + 1}" + (f" · putaran {', '.join(map(str, rounds))}" if rounds else "")
         changed = "".join(
             f"<li><code>{html.escape(k)}</code> = {html.escape(v)}</li>" for k, v in step["changed"].items()
         ) or "<li>tidak ada perubahan nilai</li>"
         messages = "".join(message_html(m) for m in step["messages"]) or '<div class="sm-msg">-</div>'
         st.markdown(
             f'<div class="sm-step-head">{html.escape(stage)}</div>'
-            f'<div class="sm-step-title">{html.escape(step["node"])}</div>'
+            f'<div class="sm-step-title notranslate" translate="no">{html.escape(role.name)}</div>'
             f'<span class="sm-step-role" style="border-color:{role.border};background:{role.fill};'
-            f'color:{role.text}">{role.name} · {role.short}</span>'
-            f'<div class="sm-fields">Tugas: {html.escape(info["task"])} (pemilik: {info["owner"]})</div>'
+            f'color:{role.text}">{html.escape(step["node"])} · {role.short}</span>'
+            f'<div class="sm-fields">Tugas: {html.escape(AGENTS[step["node"]]["task"])} '
+            f'(pemilik: {html.escape(OWNERS[step["node"]])})</div>'
+            f'<div class="sm-fields">Fungsi lama yang dipanggil: <code>'
+            f'{html.escape(" → ".join(step["functions"]) or "-")}</code></div>'
             f'<div class="sm-step-head">Pesan antaragen pada langkah ini</div>{messages}'
             f'<div class="sm-step-head">Nilai yang ditulis ke State</div><ul class="sm-changed">{changed}</ul>',
             unsafe_allow_html=True,
         )
 
 
-def render_fit(chat_g, sup_g) -> None:
-    chat_nodes, _ = graph_structure(chat_g)
-    sup_nodes, _ = graph_structure(sup_g)
-    n_chat, n_sup = len(chat_nodes) - 2, len(sup_nodes) - 2
+def render_fit(graph) -> None:
+    nodes, _ = graph_structure(graph)
+    n_agents = len(nodes) - 2
+    n_functions = sum(len(info["functions"]) for info in AGENTS.values())
     rows, cols = dataset_shape()
     st.subheader("Kesesuaian dengan instruksi tugas besar")
     st.markdown(
         f"""
-- **LangGraph dan LangChain.** Dua StateGraph: `supermen` (graph.py) dan `supermen_chat`
-  (chat_graph.py) yang memanggil `supermen` sebagai sub-graph. LangChain dipakai untuk ChatGroq
-  dengan structured output (chat_graph.py) dan PromptTemplate laporan (nodes/report.py).
-- **Minimal 3 agen yang saling berelasi: {n_sup + n_chat} node** ({n_sup} node inti di `supermen` dan
-  {n_chat} node chatbot di `supermen_chat`) dengan {len(ROLES)} peran agen. Semua berbagi satu State
-  dan saling mengirim pesan antaragen (`agent_messages`).
+- **LangGraph dan LangChain.** Satu StateGraph `supermen` dengan {n_agents} agen (agents/graph.py).
+  LangChain dipakai untuk ChatGroq dengan structured output (chat_graph.py) dan PromptTemplate
+  laporan (nodes/report.py).
+- **Minimal 3 agen yang saling berelasi: {n_agents} agen** yang memanggil {n_functions} fungsi lama.
+  Semua berbagi satu State dan saling mengirim pesan antaragen (`agent_messages`).
 - **Agen dengan model AI.** Agen Prediksi (`classification`) memakai Random Forest scikit-learn
   yang dilatih `train_model.py` (models/rf_bundle.joblib).
-- **Satu agen satu tugas.** Setiap node adalah satu fungsi dengan satu tugas, seperti di tabel.
-- **3 loop umpan balik dengan batas.** Perbaikan data (repair → intake, maks {MAX_REPAIR_ROUNDS}x),
-  uji ulang (simulation → triage, maks {MAX_SIM_ROUNDS}x), revisi laporan (reviewer → report,
-  maks {MAX_REVIEW_ROUNDS}x, lalu safe_report), dan `recursion_limit` {RECURSION_LIMIT} sebagai pengaman.
-- **Visualisasi.** LangSmith Studio (langgraph.json membaca `graph.py:graph` dan
-  `chat_graph.py:graph`), halaman Alur Sistem ini (diagram dari get_graph()), dan simulasi rumah
-  sakit di Konsultasi (denah dari jejak graph asli, pesan antaragen di chat).
+- **Satu agen satu tugas.** Setiap agen memegang satu tahap, seperti di tabel tugas.
+- **3 loop umpan balik dengan batas.** Perbaikan data (Penerima → Penerima, maks {MAX_REPAIR_ROUNDS}x),
+  uji ulang simulasi (Evaluasi → Triase, maks {MAX_SIM_ROUNDS}x), revisi laporan (Laporan → Laporan,
+  maks {MAX_REVIEW_ROUNDS}x, lalu laporan aman), dan `recursion_limit` {RECURSION_LIMIT} sebagai pengaman.
+- **Visualisasi.** LangSmith Studio (langgraph.json membaca `agents/graph.py:graph`), halaman Alur
+  Sistem ini (diagram dari get_graph()), simulasi rumah sakit 2D di Konsultasi, dan Simulasi 3D.
 - **Simulasi populasi ala Simile.** Mode "Validasi populasi" di Konsultasi menjalankan
-  {test_size()} pasien data uji (atau {rows} pasien) lewat graph loop asli, lalu membandingkan hasilnya
+  {test_size()} pasien data uji (atau {rows} pasien) lewat graph 6 agen, lalu membandingkan hasilnya
   dengan DEATH_EVENT asli (akurasi, presisi, recall, kalibrasi per kategori).
 - **Dataset UCI.** Heart Failure Clinical Records (UCI Machine Learning Repository), {rows} pasien
   dan {cols} kolom (data/heart_failure_clinical_records_dataset.csv).
@@ -250,14 +257,12 @@ def render_fit(chat_g, sup_g) -> None:
 
 def main() -> None:
     st.set_page_config(layout="wide")  # diagram dan penjelasan berdampingan
-    chat_g, sup_g = webui.structure_graphs()
-    n_chat = len(graph_structure(chat_g)[0]) - 2
-    n_sup = len(graph_structure(sup_g)[0]) - 2
-    st.subheader("Alur sistem multi-agen")
+    graph = webui.structure_graph()
+    n_agents = len(graph_structure(graph)[0]) - 2
+    st.subheader("Alur sistem multi-agen", anchor=False)
     st.caption(
-        f"Graph supermen_chat ({n_chat} node) menerima pesan; di dalam kotak run_supermen, graph supermen "
-        f"versi loop ({n_sup} node) memvalidasi, memprediksi, menguji keyakinan, dan menyusun laporan, "
-        "dengan 3 loop umpan balik."
+        f"Satu graph LangGraph dengan {n_agents} agen: menerima pesan, menyiapkan data, memprediksi, "
+        "menentukan kategori, menilai keyakinan, dan menyusun laporan, dengan 3 loop umpan balik."
     )
     mode = st.segmented_control(
         "Tampilan", MODES, default=MODES[0], key="flow_mode", required=True,
@@ -266,8 +271,8 @@ def main() -> None:
     if mode == MODES[1]:
         render_steps()
     else:
-        render_full(chat_g, sup_g)
-    render_fit(chat_g, sup_g)
+        render_full(graph)
+    render_fit(graph)
 
 
 main()

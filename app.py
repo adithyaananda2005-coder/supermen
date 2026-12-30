@@ -1,7 +1,7 @@
 """Halaman web Supermen (Streamlit): pintu masuk dan navigasi.
 
 Jalankan: .\\.venv\\Scripts\\streamlit.exe run app.py
-- Konsultasi (app_pages/konsultasi.py): chat dengan graph supermen_chat (kiri) dan denah rumah
+- Konsultasi (app_pages/konsultasi.py): chat dengan graph 6 agen (kiri) dan denah rumah
   sakit jantung (kanan): pasien dari chat, pasien contoh, atau populasi data uji yang divalidasi
   terhadap DEATH_EVENT asli.
 - Alur Sistem (app_pages/alur_sistem.py): diagram orkestrasi yang dibaca dari graph asli.

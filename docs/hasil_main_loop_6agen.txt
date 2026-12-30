@@ -1,0 +1,329 @@
+============================================================
+Pasien       : P001
+Jalur        : penerima -> data -> prediksi -> triase -> evaluasi -> laporan
+Kategori     : HIGH
+Probabilitas : 0.8572
+Putaran      : perbaikan data 0x, simulasi 0x, revisi laporan diminta 0x (total iterasi 0)
+Keyakinan    : TINGGI
+Keputusan    : putaran 0 -> HIGH (kategori dari probabilitas RF 85.72%)
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> data (info, putaran 0): Data lolos validasi dan lengkap. Silakan diproses.
+[ 2] data -> prediksi (info, putaran 0): Data siap untuk model, tanpa imputasi.
+[ 3] prediksi -> triase (info, putaran 0): Probabilitas DEATH_EVENT dari model klasifikasi: 85.72%.
+[ 4] triase -> evaluasi (decision, putaran 0): Putaran 0: kategori HIGH dari probabilitas 85.72%.
+[ 5] evaluasi -> laporan (decision, putaran 0): Keyakinan TINGGI: margin 0.257 dari ambang terdekat.
+[ 6] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori HIGH sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P001
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+
+PREPROCESSING
+Fitur diimputasi   : Tidak ada
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 85.72%
+Kategori Risiko    : HIGH
+
+REKOMENDASI
+Prioritaskan peninjauan hasil oleh tenaga kesehatan untuk menentukan tindak lanjut yang sesuai.
+
+EVALUASI KEYAKINAN
+Keyakinan          : TINGGI
+Margin ke ambang   : 0.257
+Suara pohon RF     : 91.50% memilih DEATH_EVENT=1
+Uji ketahanan      : 0 putaran simulasi
+Keputusan triage   : kategori dari probabilitas RF 85.72%
+- margin 0.257 jauh dari ambang dan suara pohon tegas (92% memilih kelas 1)
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : P002-INVALID
+Jalur        : penerima -> laporan
+Kategori     : REVIEW
+Probabilitas : tidak dihitung
+Putaran      : perbaikan data 0x, simulasi 0x, revisi laporan diminta 0x (total iterasi 0)
+Keyakinan    : tidak dinilai
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> laporan (decision, putaran 0): Data tidak valid (2 catatan). Prediksi tidak dijalankan: REVIEW.
+[ 2] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori REVIEW sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P002-INVALID
+Status Validasi    : TIDAK VALID
+
+CATATAN VALIDASI
+- Terdapat 3 fitur kosong. Maksimal 2 fitur diperbolehkan.
+- Fitur kosong: anaemia, ejection_fraction, platelets
+
+PREPROCESSING
+Fitur diimputasi   : Tidak dilakukan
+
+HASIL KLASIFIKASI
+Probabilitas RF    : Tidak dihitung
+Kategori Risiko    : REVIEW
+
+REKOMENDASI
+Lengkapi atau periksa ulang data pasien. Prediksi belum dilakukan karena data tidak valid.
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : UJI-282
+Jalur        : penerima -> data -> prediksi -> triase -> evaluasi -> triase -> evaluasi -> triase -> evaluasi -> laporan
+Kategori     : HIGH
+Probabilitas : 0.6107
+Putaran      : perbaikan data 0x, simulasi 2x, revisi laporan diminta 0x (total iterasi 2)
+Keyakinan    : RENDAH
+Keputusan    : putaran 0 -> HIGH (kategori dari probabilitas RF 61.07%)
+Keputusan    : putaran 1 -> HIGH (HIGH dipertahankan; loop tidak menurunkan atau mengubah kategori ini)
+Keputusan    : putaran 2 -> HIGH (HIGH dipertahankan; loop tidak menurunkan atau mengubah kategori ini)
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> data (info, putaran 0): Data lolos validasi dan lengkap. Silakan diproses.
+[ 2] data -> prediksi (info, putaran 0): Data siap untuk model, tanpa imputasi.
+[ 3] prediksi -> triase (info, putaran 0): Probabilitas DEATH_EVENT dari model klasifikasi: 61.07%.
+[ 4] triase -> evaluasi (decision, putaran 0): Putaran 0: kategori HIGH dari probabilitas 61.07%.
+[ 5] evaluasi -> triase (feedback, putaran 1): Keyakinan belum cukup (margin 0.011 dari ambang; suara pohon terbelah 0.65). Mohon uji ketahanan putaran 1. Putaran 1: 50 skenario, 26% berganti kategori, probabilitas 54.74% sampai 63.14%.
+[ 6] triase -> evaluasi (decision, putaran 1): Putaran 1: kategori HIGH dipertahankan setelah simulasi.
+[ 7] evaluasi -> triase (feedback, putaran 2): Keyakinan belum cukup (hasil putaran sebelumnya 26% berganti kategori). Mohon uji ketahanan putaran 2. Putaran 2: 200 skenario, 32% berganti kategori, probabilitas 54.25% sampai 63.64%. LogReg 80.19% (hanya informasi, tidak ikut memutuskan).
+[ 8] triase -> evaluasi (decision, putaran 2): Putaran 2: kategori HIGH dipertahankan setelah simulasi.
+[ 9] evaluasi -> laporan (decision, putaran 2): Keyakinan RENDAH setelah 2 putaran simulasi (32% berganti kategori).
+[10] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori HIGH sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : UJI-282
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+
+PREPROCESSING
+Fitur diimputasi   : Tidak ada
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 61.07%
+Kategori Risiko    : HIGH
+
+REKOMENDASI
+Prioritaskan peninjauan hasil oleh tenaga kesehatan untuk menentukan tindak lanjut yang sesuai. Keyakinan prediksi RENDAH: kategori tidak stabil pada uji ketahanan, sehingga peninjauan tenaga kesehatan lebih diutamakan.
+
+EVALUASI KEYAKINAN
+Keyakinan          : RENDAH
+Margin ke ambang   : 0.011
+Suara pohon RF     : 64.50% memilih DEATH_EVENT=1
+Uji ketahanan      : 2 putaran simulasi
+- Putaran 1: 50 skenario, 26.00% berganti kategori, probabilitas 54.74% sampai 63.14%
+- Putaran 2: 200 skenario, 32.50% berganti kategori, probabilitas 54.25% sampai 63.64%; LogReg 80.19% (HIGH, hanya informasi)
+Keputusan triage   : HIGH dipertahankan; loop tidak menurunkan atau mengubah kategori ini
+- flip_rate 0.33 >= 0.3: prediksi jelas tidak stabil
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : P001-IMPUTASI
+Jalur        : penerima -> data -> prediksi -> triase -> evaluasi -> triase -> evaluasi -> laporan
+Kategori     : UNCERTAIN
+Probabilitas : 0.3577
+Putaran      : perbaikan data 0x, simulasi 1x, revisi laporan diminta 0x (total iterasi 1)
+Keyakinan    : SEDANG
+Keputusan    : putaran 0 -> UNCERTAIN (kategori dari probabilitas RF 35.77%)
+Keputusan    : putaran 1 -> UNCERTAIN (UNCERTAIN dipertahankan; loop tidak menurunkan atau mengubah kategori ini)
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> data (info, putaran 0): Data lolos validasi; 2 atribut kosong perlu diimputasi: ejection_fraction, serum_creatinine.
+[ 2] data -> prediksi (info, putaran 0): Data siap untuk model. Diimputasi: ejection_fraction, serum_creatinine.
+[ 3] prediksi -> triase (info, putaran 0): Probabilitas DEATH_EVENT dari model klasifikasi: 35.77%.
+[ 4] triase -> evaluasi (decision, putaran 0): Putaran 0: kategori UNCERTAIN dari probabilitas 35.77%.
+[ 5] evaluasi -> triase (feedback, putaran 1): Keyakinan belum cukup (atribut kunci diimputasi: ejection_fraction, serum_creatinine). Mohon uji ketahanan putaran 1. Putaran 1: 59 skenario, 7% berganti kategori, probabilitas 27.93% sampai 50.22%.
+[ 6] triase -> evaluasi (decision, putaran 1): Putaran 1: kategori UNCERTAIN dipertahankan setelah simulasi.
+[ 7] evaluasi -> laporan (decision, putaran 1): Keyakinan SEDANG setelah 1 putaran simulasi (7% berganti kategori).
+[ 8] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori UNCERTAIN sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P001-IMPUTASI
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+- Fitur yang memerlukan imputasi: ejection_fraction, serum_creatinine
+
+PREPROCESSING
+Fitur diimputasi   : ejection_fraction, serum_creatinine
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 35.77%
+Kategori Risiko    : UNCERTAIN
+
+REKOMENDASI
+Hasil prediksi memerlukan peninjauan lebih lanjut oleh tenaga kesehatan.
+
+EVALUASI KEYAKINAN
+Keyakinan          : SEDANG
+Margin ke ambang   : 0.058
+Suara pohon RF     : 24.50% memilih DEATH_EVENT=1
+Uji ketahanan      : 1 putaran simulasi
+- Putaran 1: 59 skenario, 6.78% berganti kategori, probabilitas 27.93% sampai 50.22%
+Keputusan triage   : UNCERTAIN dipertahankan; loop tidak menurunkan atau mengubah kategori ini
+- flip_rate 0.07 < 0.1: kategori stabil
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : P003-REPAIR
+Jalur        : penerima -> penerima -> data -> prediksi -> triase -> evaluasi -> laporan
+Kategori     : HIGH
+Probabilitas : 0.8572
+Putaran      : perbaikan data 1x, simulasi 0x, revisi laporan diminta 0x (total iterasi 1)
+Keyakinan    : TINGGI
+Keputusan    : putaran 0 -> HIGH (kategori dari probabilitas RF 85.72%)
+Perbaikan    : ejection_fraction: 0.2 -> 20 (pecahan diubah ke persen, dikali 100)
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> penerima (request, putaran 0): ejection_fraction = 0.2 tidak valid (di luar rentang 10-80; tampaknya ditulis sebagai pecahan (0-1), bukan persen). Mohon periksa satuannya.
+[ 2] penerima -> data (info, putaran 1): Saya ubah ejection_fraction: 0.2 -> 20.0. Mohon validasi ulang. Data lolos validasi dan lengkap. Silakan diproses.
+[ 3] data -> prediksi (info, putaran 0): Data siap untuk model, tanpa imputasi.
+[ 4] prediksi -> triase (info, putaran 0): Probabilitas DEATH_EVENT dari model klasifikasi: 85.72%.
+[ 5] triase -> evaluasi (decision, putaran 0): Putaran 0: kategori HIGH dari probabilitas 85.72%.
+[ 6] evaluasi -> laporan (decision, putaran 0): Keyakinan TINGGI: margin 0.257 dari ambang terdekat.
+[ 7] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori HIGH sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P003-REPAIR
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+
+PREPROCESSING
+Fitur diimputasi   : Tidak ada
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 85.72%
+Kategori Risiko    : HIGH
+
+REKOMENDASI
+Prioritaskan peninjauan hasil oleh tenaga kesehatan untuk menentukan tindak lanjut yang sesuai.
+
+PERBAIKAN DATA
+- ejection_fraction: 0.2 -> 20 (pecahan diubah ke persen, dikali 100)
+
+EVALUASI KEYAKINAN
+Keyakinan          : TINGGI
+Margin ke ambang   : 0.257
+Suara pohon RF     : 91.50% memilih DEATH_EVENT=1
+Uji ketahanan      : 0 putaran simulasi
+Keputusan triage   : kategori dari probabilitas RF 85.72%
+- margin 0.257 jauh dari ambang dan suara pohon tegas (92% memilih kelas 1)
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================
+============================================================
+Pasien       : P004-KREATININ
+Jalur        : penerima -> penerima -> data -> prediksi -> triase -> evaluasi -> laporan
+Kategori     : HIGH
+Probabilitas : 0.8572
+Putaran      : perbaikan data 1x, simulasi 0x, revisi laporan diminta 0x (total iterasi 1)
+Keyakinan    : TINGGI
+Keputusan    : putaran 0 -> HIGH (kategori dari probabilitas RF 85.72%)
+Perbaikan    : serum_creatinine: 168 -> 1.9 (umol/L diubah ke mg/dL, dibagi 88.4)
+Status akhir : SELESAI
+Percakapan agen:
+[ 1] penerima -> penerima (request, putaran 0): serum_creatinine = 168 tidak valid (di luar rentang 0.3-10; tampaknya dalam umol/L, bukan mg/dL). Mohon periksa satuannya.
+[ 2] penerima -> data (info, putaran 1): Saya ubah serum_creatinine: 168 -> 1.9. Mohon validasi ulang. Data lolos validasi dan lengkap. Silakan diproses.
+[ 3] data -> prediksi (info, putaran 0): Data siap untuk model, tanpa imputasi.
+[ 4] prediksi -> triase (info, putaran 0): Probabilitas DEATH_EVENT dari model klasifikasi: 85.72%.
+[ 5] triase -> evaluasi (decision, putaran 0): Putaran 0: kategori HIGH dari probabilitas 85.72%.
+[ 6] evaluasi -> laporan (decision, putaran 0): Keyakinan TINGGI: margin 0.257 dari ambang terdekat.
+[ 7] laporan -> pengguna (decision, putaran 0): Rekomendasi untuk kategori HIGH sudah disusun. Laporan siap diperiksa. Laporan lolos pemeriksaan dan sesuai data.
+Laporan:
+==================================================
+          SUPERMEN AI - LAPORAN PASIEN
+==================================================
+
+ID Pasien          : P004-KREATININ
+Status Validasi    : VALID
+
+CATATAN VALIDASI
+- Data pasien lolos validasi.
+
+PREPROCESSING
+Fitur diimputasi   : Tidak ada
+
+HASIL KLASIFIKASI
+Probabilitas RF    : 85.72%
+Kategori Risiko    : HIGH
+
+REKOMENDASI
+Prioritaskan peninjauan hasil oleh tenaga kesehatan untuk menentukan tindak lanjut yang sesuai.
+
+PERBAIKAN DATA
+- serum_creatinine: 168 -> 1.9 (umol/L diubah ke mg/dL, dibagi 88.4)
+
+EVALUASI KEYAKINAN
+Keyakinan          : TINGGI
+Margin ke ambang   : 0.257
+Suara pohon RF     : 91.50% memilih DEATH_EVENT=1
+Uji ketahanan      : 0 putaran simulasi
+Keputusan triage   : kategori dari probabilitas RF 85.72%
+- margin 0.257 jauh dari ambang dan suara pohon tegas (92% memilih kelas 1)
+
+CATATAN PENTING
+Sistem ini merupakan prototype untuk simulasi akademik.
+Probabilitas model dan kategori risiko bukan penilaian
+risiko klinis yang telah tervalidasi.
+Sistem bukan alat diagnosis atau pengganti keputusan
+tenaga kesehatan.
+
+==================================================

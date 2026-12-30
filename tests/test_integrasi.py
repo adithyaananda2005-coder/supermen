@@ -26,7 +26,7 @@ def test_pertanyaan_dasar_gagal_jantung_dijawab_dari_fakta_sistem():
     llm = FakeLLM([extraction("pertanyaan_umum", "tentang_sistem")], replies=["Jawaban singkat."])
     chat = Chat(llm, FakeSupermen(), include_notices=False)
     chat.send("Apa itu gagal jantung?")
-    assert chat.path == ["chat_intake", "general_answer"]
+    assert chat.path == ["penerima"] and chat.route == ["chat_intake", "general_answer"]
     assert SYSTEM_FACTS in llm.reply_inputs[0][0].content
     # Fakta hanya pengertian umum: tanpa diagnosis dan tanpa saran obat.
     facts = " ".join(SYSTEM_FACTS.split())
@@ -48,7 +48,12 @@ def test_klasifikasi_topik_memasukkan_pengertian_gagal_jantung():
 def test_main_loop_sama_dengan_docs_hasil_main_loop(tmp_path, capsys):
     out = tmp_path / "hasil_loop.txt"
     assert main(["--messages", "--save", str(out)]) == 0
-    assert out.read_bytes() == (ROOT / "docs" / "hasil_main_loop.txt").read_bytes()
+    assert out.read_bytes() == (ROOT / "docs" / "hasil_main_loop_6agen.txt").read_bytes()
+    # Dibanding graph 11 node lama: hanya baris Jalur dan transkrip pesan agen yang berbeda.
+    def numbers(path):
+        return [line for line in path.read_text(encoding="utf-8").splitlines()
+                if not line.startswith(("Jalur", "[")) and line != "Percakapan agen:"]
+    assert numbers(out) == numbers(ROOT / "docs" / "hasil_main_loop.txt")
     text = out.read_text(encoding="utf-8")
     for patient_id in ("P001", "P002-INVALID", *(case["patient_id"] for case in LOOP_CASES)):
         assert f"Pasien       : {patient_id}" in text

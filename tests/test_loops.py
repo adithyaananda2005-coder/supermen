@@ -193,7 +193,17 @@ def test_skenario1_p001_asli_tidak_masuk_loop():
 def test_skenario2_no_loop_identik_byte_demi_byte(tmp_path, capsys):
     out = tmp_path / "hasil.txt"
     assert main(["--no-loop", "--save", str(out)]) == 0
-    assert out.read_bytes() == (ROOT / "docs" / "hasil_main.txt").read_bytes()
+    assert out.read_bytes() == (ROOT / "docs" / "hasil_main_6agen.txt").read_bytes()
+    # Dibanding graph linear lama (docs/hasil_main.txt): hanya baris "Jalur" yang berbeda.
+    new = out.read_text(encoding="utf-8").splitlines()
+    old = (ROOT / "docs" / "hasil_main.txt").read_text(encoding="utf-8").splitlines()
+    assert len(new) == len(old)
+    diff = [(a, b) for a, b in zip(old, new) if a != b]
+    assert diff == [
+        ("Jalur        : intake -> cleaning -> classification -> triage -> recommendation -> report",
+         "Jalur        : penerima -> data -> prediksi -> triase -> laporan"),
+        ("Jalur        : intake -> recommendation -> report", "Jalur        : penerima -> laporan"),
+    ]
 
 
 # ---------- skenario 3: pasien dekat ambang ----------
